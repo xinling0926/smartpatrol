@@ -149,6 +149,10 @@ class Rawdata extends AdminController
     public function detail(int $id): string
     {
         $tag01s = $this->pad01Model->get($id);
+        if (!$tag01s) {
+            log_message('warning', '[Rawdata] detail - pad01 紀錄不存在 pad0101=' . $id);
+            return $this->error(lang('Rawdata.record_not_found') . ' (pad0101=' . $id . ')');
+        }
         $tag01s->pics = $this->pad01Model->getPad02s($id);
         $tag01s->pad0107 = json_decode($tag01s->pad0107, true);
         $juli = '';
@@ -218,6 +222,10 @@ class Rawdata extends AdminController
     public function detailDialog(int $id, ?int $masterId = null): string
     {
         $tag01s = $this->pad01Model->get($id);
+        if (!$tag01s) {
+            log_message('warning', '[Rawdata] detailDialog - pad01 紀錄不存在 pad0101=' . $id);
+            return $this->error(lang('Rawdata.record_not_found') . ' (pad0101=' . $id . ')');
+        }
         $tag01s->pics = $this->pad01Model->getPad02s($id);
         $tag01s->pad0107 = json_decode($tag01s->pad0107, true);
 

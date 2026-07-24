@@ -924,6 +924,9 @@ class Webapi extends BaseController
         $dev0105 = trim($this->request->getPost('dev0105') ?? '');
         $imei = trim($this->request->getPost('os_imei') ?? '');
 
+        $this->uploadLog(sprintf('[收到上傳] 裝置=%d dev0105=%s imei=%s ip=%s',
+            $dev0101, $dev0105, $imei, $this->request->getIPAddress()));
+
         $zipPath = FCPATH . 'data/pad0203/zip';
         if (!file_exists(FCPATH . 'data/pad0203') && !mkdir(FCPATH . 'data/pad0203', 0777, true)) {
             $json['info'] = lang('Webapi.mkdir_fail');
@@ -937,6 +940,7 @@ class Webapi extends BaseController
         $dev01s = $this->dev01Model->getBy(['dev0101' => $dev0101, 'dev0105' => $dev0105]);
 
         if (!$dev01s || count($dev01s) === 0) {
+            $this->uploadLog(sprintf('[上傳中止] 裝置=%d 原因=裝置不存在或代碼不符 dev0105=%s', $dev0101, $dev0105));
             $json['info'] = lang('Webapi.dev01_not_exists');
             $json['dev0101'] = $dev0101;
             $json['dev0105'] = $dev0105;
@@ -956,14 +960,19 @@ class Webapi extends BaseController
 
         $file = $this->request->getFile('file1');
         if (!$file || !$file->isValid()) {
+            $this->uploadLog(sprintf('[上傳中止] 裝置=%d 原因=檔案無效(錯誤碼%s)', $dev0101, $file ? $file->getError() : '4'));
             $json['info'] = lang('Webapi.upload_error' . ($file ? $file->getError() : '4'));
             return $this->jsonResponse($json);
         }
 
-        $zipfile = sprintf('%s/%s_%s.zip', $zipPath, $dev0101, $time);
+        // 檔名加亂數後綴：同一秒多個請求會撞出相同檔名，舊寫法撞名時
+        // move() 會把檔案改存 _1.zip、程式卻仍開啟原檔名 → 處理到別人的內容，
+        // 自己的紀錄永遠不會被轉入（單筆連發裝置的缺漏主因）
+        $zipfile = sprintf('%s/%s_%s_%s.zip', $zipPath, $dev0101, $time, bin2hex(random_bytes(3)));
         $file->move($zipPath, basename($zipfile));
 
         log_message('info', '[Webapi] addpad01multi - ZIP file saved: ' . $zipfile);
+        $this->uploadLog(sprintf('[檔案存檔] %s 大小=%s bytes', basename($zipfile), @filesize($zipfile) ?: '?'));
 
         // 解壓縮並處理
         $zip = new \ZipArchive();
@@ -984,6 +993,7 @@ class Webapi extends BaseController
             ];
             $errorMsg = $zipErrors[$zipResult] ?? "Unknown error code: {$zipResult}";
             log_message('error', '[Webapi] addpad01multi - ZIP open failed: ' . $errorMsg);
+            $this->uploadLog(sprintf('[上傳中止] %s 原因=ZIP開啟失敗(%s)', basename($zipfile), $errorMsg));
             $json['info'] = lang('Webapi.zip_open_fail') . " ({$errorMsg})";
             ob_end_clean();
             return $this->jsonResponse($json);
@@ -1043,9 +1053,11 @@ class Webapi extends BaseController
         }
         sort($dataFiles, SORT_STRING);
         log_message('info', '[Webapi] addpad01multi - normalized ' . $imageCount . ' image(s), found ' . count($dataFiles) . ' data file(s)');
+        $this->uploadLog(sprintf('[準備轉入] %s 資料檔=%d 影像=%d', basename($zipfile), count($dataFiles), $imageCount));
 
         if (empty($dataFiles)) {
             log_message('error', '[Webapi] addpad01multi - No data files found in ZIP');
+            $this->uploadLog(sprintf('[上傳中止] %s 原因=ZIP內找不到資料檔', basename($zipfile)));
             $json['info'] = lang('Webapi.data_file_not_found');
             $this->rrmdir($tmpDir);
             ob_end_clean();
@@ -1081,6 +1093,7 @@ class Webapi extends BaseController
 
         if (empty($allRecords)) {
             log_message('warning', '[Webapi] addpad01multi - No valid records found');
+            $this->uploadLog(sprintf('[寫入完成] %s 總筆數=0（資料檔無有效紀錄）', basename($zipfile)));
             $json['status'] = 'success';
             $json['info'] = sprintf(lang('Webapi.upload_multi_success'), 0);
             $this->rrmdir($tmpDir);
@@ -1091,6 +1104,8 @@ class Webapi extends BaseController
         log_message('info', '[Webapi] addpad01multi - Processing ' . count($allRecords) . ' total records');
 
         $successCount = 0;
+        $dupCount = 0;
+        $failCount = 0;
         foreach ($allRecords as $record) {
             $pad01 = [
                 'pad0102' => (int)($record['pad0102'] ?? 0),
@@ -1114,13 +1129,38 @@ class Webapi extends BaseController
             )->getRow();
 
             if (!$exists) {
-                $pad0101 = $pad01Model->insert($pad01);
-                if ($pad0101) {
-                    $successCount++;
-                    $this->sendPAD01ToAPI($pad0101, $api);
+                // 逐筆 try-catch：單筆寫入失敗不中斷整批，且必留 log（診斷漏資料用）
+                try {
+                    $pad0101 = $pad01Model->insert($pad01);
+                    if ($pad0101) {
+                        $successCount++;
+                        $this->sendPAD01ToAPI($pad0101, $api);
+                    } else {
+                        $failCount++;
+                        log_message('error', '[Webapi] addpad01multi - insert failed: '
+                            . json_encode($pad01Model->errors(), JSON_UNESCAPED_UNICODE)
+                            . ' key=' . json_encode([$pad01['pad0102'], $pad01['pad0103'], $pad01['pad0104'], $pad01['pad0109']]));
+                        $this->uploadLog(sprintf('[寫入失敗] %s key=%s 原因=%s',
+                            basename($zipfile),
+                            json_encode([$pad01['pad0102'], $pad01['pad0103'], $pad01['pad0104'], $pad01['pad0109']]),
+                            json_encode($pad01Model->errors(), JSON_UNESCAPED_UNICODE)));
+                    }
+                } catch (\Throwable $e) {
+                    $failCount++;
+                    log_message('error', '[Webapi] addpad01multi - insert exception: ' . $e->getMessage()
+                        . ' key=' . json_encode([$pad01['pad0102'], $pad01['pad0103'], $pad01['pad0104'], $pad01['pad0109']]));
+                    $this->uploadLog(sprintf('[寫入失敗] %s key=%s 例外=%s',
+                        basename($zipfile),
+                        json_encode([$pad01['pad0102'], $pad01['pad0103'], $pad01['pad0104'], $pad01['pad0109']]),
+                        $e->getMessage()));
                 }
+            } else {
+                $dupCount++;
             }
         }
+
+        $this->uploadLog(sprintf('[寫入完成] %s 總筆數=%d 成功=%d 重複略過=%d 失敗=%d',
+            basename($zipfile), count($allRecords), $successCount, $dupCount, $failCount));
 
         $json['status'] = 'success';
         $json['info'] = sprintf(lang('Webapi.upload_multi_success'), $successCount);
@@ -1139,6 +1179,16 @@ class Webapi extends BaseController
         log_message('info', '[Webapi] addpad01multi end - response: ' . json_encode($json));
 
         return $this->jsonResponse($json);
+    }
+
+    /**
+     * 上傳專用日誌：writable/logs/upload-YYYY-MM-DD.log
+     * 獨立於 CI4 logger（不受 logger.threshold 影響），記錄上傳生命週期
+     */
+    private function uploadLog(string $msg): void
+    {
+        $file = WRITEPATH . 'logs/upload-' . date('Y-m-d') . '.log';
+        @file_put_contents($file, date('Y-m-d H:i:s') . ' ' . $msg . PHP_EOL, FILE_APPEND | LOCK_EX);
     }
 
     /**
@@ -1859,7 +1909,8 @@ class Webapi extends BaseController
             return $this->jsonResponse($json);
         }
 
-        $zipfile = sprintf('%s/%s_%s.zip', $zipPath, $dev0101, $time);
+        // 同秒撞名防護（同 addpad01multi 的修正）
+        $zipfile = sprintf('%s/%s_%s_%s.zip', $zipPath, $dev0101, $time, bin2hex(random_bytes(3)));
         $file->move($zipPath, basename($zipfile));
 
         $zip = new \ZipArchive();

@@ -39,7 +39,7 @@ class Pad01Model extends BaseModel
     {
         return $this->builder()
             ->join('dev01', 'dev0101=pad0103')
-            ->join('sys01', 'sys0101=pad0104')
+            ->join('sys01', 'sys0101=pad0104', 'left') // left：pad0104=0(無人員)的紀錄仍可開啟明細
             ->join('fmd09', 'fmd0901=pad0106')
             ->join('fmd08', 'fmd0801=fmd0903')
             ->join('fmd07', 'fmd0701=pad0102')

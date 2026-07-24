@@ -44,6 +44,12 @@ class Ent10Model extends BaseModel
             ->getResult();
 
         foreach ($deps as $dep) {
+            // 防循環：自指(ent1005=ent1001)或已走訪過的部門直接跳過，
+            // 否則部門資料若成環，遞迴永不終止 → 頁面一直載入
+            if ((int)$dep->ent1001 === $depId || in_array($dep->ent1001, $data)) {
+                log_message('error', '[Ent10Model] 部門樹發現循環: ent1001=' . $dep->ent1001 . ' (parent=' . $depId . ')，請檢查 ent10 的 ent1005 設定');
+                continue;
+            }
             $data[] = $dep->ent1001;
             $this->getSubDepartmentId($dep->ent1001, $data);
         }

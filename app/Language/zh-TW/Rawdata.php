@@ -63,4 +63,5 @@ return [
 
     // error messages
     'not_data_hint2' => '查無此報表！',
+    'record_not_found' => '查無此筆巡檢紀錄，可能已被刪除！',
 ];

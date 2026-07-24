@@ -32,6 +32,7 @@ $routes->group('auth', static function ($routes) {
 // Account Routes
 $routes->group('account', static function ($routes) {
     $routes->get('/', 'Account::index');
+    $routes->match(['GET', 'POST'], 'query', 'Account::query');
     $routes->get('query/(:num)', 'Account::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'Account::edit/$1');
     $routes->match(['GET', 'POST'], 'delete', 'Account::delete');
@@ -46,6 +47,7 @@ $routes->group('account', static function ($routes) {
 // Department Routes
 $routes->group('department', static function ($routes) {
     $routes->get('/', 'Department::index');
+    $routes->match(['GET', 'POST'], 'query', 'Department::query');
     $routes->get('query/(:num)', 'Department::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'Department::edit/$1');
     $routes->match(['GET', 'POST'], 'delete', 'Department::delete');
@@ -55,6 +57,7 @@ $routes->group('department', static function ($routes) {
 // Device Routes
 $routes->group('device', static function ($routes) {
     $routes->get('/', 'Device::index');
+    $routes->match(['GET', 'POST'], 'query', 'Device::query');
     $routes->get('query/(:num)', 'Device::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'Device::edit/$1');
     $routes->match(['GET', 'POST'], 'delete', 'Device::delete');
@@ -64,6 +67,7 @@ $routes->group('device', static function ($routes) {
 // Role Routes
 $routes->group('role', static function ($routes) {
     $routes->get('/', 'Role::index');
+    $routes->match(['GET', 'POST'], 'query', 'Role::query');
     $routes->get('query/(:num)', 'Role::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'Role::edit/$1');
     $routes->match(['GET', 'POST'], 'delete', 'Role::delete');
@@ -151,6 +155,15 @@ $routes->group('update', static function ($routes) {
     $routes->post('upload', 'Update::upload');
 });
 
+// Tool: Form Import Routes (Excel 表單匯入)
+$routes->group('tool/form_import', ['namespace' => 'App\Controllers\Tool'], static function ($routes) {
+    $routes->get('/', 'FormImport::index');
+    $routes->get('select_report/(:num)', 'FormImport::selectReport/$1');
+    $routes->post('upload', 'FormImport::upload');
+    $routes->match(['GET', 'POST'], 'show_data', 'FormImport::showData');
+    $routes->match(['GET', 'POST'], 'do_import', 'FormImport::doImport');
+});
+
 // EUI Settings Routes
 $routes->group('eui_settings', static function ($routes) {
     $routes->get('/', 'EuiSettings::index');
@@ -187,6 +200,7 @@ $routes->group('system-setting', static function ($routes) {
 // System Setting Routes (without hyphen)
 $routes->group('systemsetting', static function ($routes) {
     $routes->get('/', 'SystemSetting::index');
+    $routes->match(['GET', 'POST'], 'query', 'SystemSetting::query');
     $routes->match(['GET', 'POST'], 'query/(:num)', 'SystemSetting::query/$1');
     $routes->get('detail/(:num)', 'SystemSetting::detail/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'SystemSetting::edit/$1');
@@ -199,6 +213,7 @@ $routes->group('systemsetting', static function ($routes) {
 // Repair Routes
 $routes->group('repair', static function ($routes) {
     $routes->get('/', 'Repair::index');
+    $routes->match(['GET', 'POST'], 'query', 'Repair::query');
     $routes->get('query/(:num)', 'Repair::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'Repair::edit/$1');
     $routes->match(['GET', 'POST'], 'export', 'Repair::export');
@@ -207,6 +222,7 @@ $routes->group('repair', static function ($routes) {
 // Repair From Routes
 $routes->group('repair-from', static function ($routes) {
     $routes->get('/', 'RepairFrom::index');
+    $routes->match(['GET', 'POST'], 'query', 'RepairFrom::query');
     $routes->get('query/(:num)', 'RepairFrom::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'RepairFrom::edit/$1');
     $routes->match(['GET', 'POST'], 'edit', 'RepairFrom::edit');
@@ -226,6 +242,7 @@ $routes->group('repair-from', static function ($routes) {
 // Repair To Routes
 $routes->group('repair-to', static function ($routes) {
     $routes->get('/', 'RepairTo::index');
+    $routes->match(['GET', 'POST'], 'query', 'RepairTo::query');
     $routes->get('query/(:num)', 'RepairTo::query/$1');
     $routes->get('detail/(:num)', 'RepairTo::detail/$1');
     $routes->get('jiedan/(:num)', 'RepairTo::jiedan/$1');
@@ -267,6 +284,7 @@ $routes->group('query-report-item', static function ($routes) {
 // Generate Report Routes
 $routes->group('generate-report', static function ($routes) {
     $routes->get('/', 'GenerateReport::index');
+    $routes->match(['GET', 'POST'], 'query', 'GenerateReport::query');
     $routes->match(['GET', 'POST'], 'query/(:num)', 'GenerateReport::query/$1');
     $routes->match(['GET', 'POST'], 'generate', 'GenerateReport::generate');
     $routes->match(['GET', 'POST'], 'generate-report', 'GenerateReport::generateReport');
@@ -279,6 +297,7 @@ $routes->group('generate-report', static function ($routes) {
 // Rawdata Routes
 $routes->group('rawdata', static function ($routes) {
     $routes->get('/', 'Rawdata::index');
+    $routes->match(['GET', 'POST'], 'query', 'Rawdata::query');
     $routes->match(['GET', 'POST'], 'query/(:num)', 'Rawdata::query/$1');
     $routes->get('detail/(:num)', 'Rawdata::detail/$1');
     $routes->get('detail_dialog/(:num)', 'Rawdata::detailDialog/$1');
@@ -314,6 +333,7 @@ $routes->group('approve', static function ($routes) {
 // Approve Setting Routes
 $routes->group('approve-setting', static function ($routes) {
     $routes->get('/', 'ApproveSetting::index');
+    $routes->match(['GET', 'POST'], 'query', 'ApproveSetting::query');
     $routes->get('query/(:num)', 'ApproveSetting::query/$1');
     $routes->get('detail/(:num)', 'ApproveSetting::detail/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'ApproveSetting::edit/$1');
@@ -403,6 +423,7 @@ $routes->group('operationlog', static function ($routes) {
 // Notice Routes
 $routes->group('notice', static function ($routes) {
     $routes->get('/', 'Notice::index');
+    $routes->match(['GET', 'POST'], 'query', 'Notice::query');
     $routes->get('query/(:num)', 'Notice::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'Notice::edit/$1');
     $routes->match(['GET', 'POST'], 'delete', 'Notice::delete');
@@ -412,6 +433,7 @@ $routes->group('notice', static function ($routes) {
 // Tag Routes
 $routes->group('tag', static function ($routes) {
     $routes->get('/', 'Tag::index');
+    $routes->match(['GET', 'POST'], 'query', 'Tag::query');
     $routes->get('query/(:num)', 'Tag::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'Tag::edit/$1');
     $routes->match(['GET', 'POST'], 'delete', 'Tag::delete');
@@ -421,6 +443,7 @@ $routes->group('tag', static function ($routes) {
 // Jobtitle Routes
 $routes->group('jobtitle', static function ($routes) {
     $routes->get('/', 'Jobtitle::index');
+    $routes->match(['GET', 'POST'], 'query', 'Jobtitle::query');
     $routes->get('query/(:num)', 'Jobtitle::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'Jobtitle::edit/$1');
     $routes->match(['GET', 'POST'], 'delete', 'Jobtitle::delete');
@@ -499,6 +522,7 @@ $routes->group('hpw', ['namespace' => 'App\Controllers\Hpw'], static function ($
 // form_item alias
 $routes->group('form_item', static function ($routes) {
     $routes->get('/', 'FormItem::index');
+    $routes->match(['GET', 'POST'], 'query', 'FormItem::query');
     $routes->get('query/(:num)', 'FormItem::query/$1');
     $routes->get('detail/(:num)', 'FormItem::detail/$1');
     $routes->match(['GET', 'POST'], 'edit-fmd01/(:num)', 'FormItem::editFmd01/$1');
@@ -572,6 +596,7 @@ $routes->group('formitem', static function ($routes) {
 // system_setting alias
 $routes->group('system_setting', static function ($routes) {
     $routes->get('/', 'SystemSetting::index');
+    $routes->match(['GET', 'POST'], 'query', 'SystemSetting::query');
     $routes->match(['GET', 'POST'], 'query/(:num)', 'SystemSetting::query/$1');
     $routes->get('detail/(:num)', 'SystemSetting::detail/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'SystemSetting::edit/$1');
@@ -585,6 +610,7 @@ $routes->group('system_setting', static function ($routes) {
 // systemsetting alias (no separator)
 $routes->group('systemsetting', static function ($routes) {
     $routes->get('/', 'SystemSetting::index');
+    $routes->match(['GET', 'POST'], 'query', 'SystemSetting::query');
     $routes->match(['GET', 'POST'], 'query/(:num)', 'SystemSetting::query/$1');
     $routes->get('detail/(:num)', 'SystemSetting::detail/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'SystemSetting::edit/$1');
@@ -598,6 +624,7 @@ $routes->group('systemsetting', static function ($routes) {
 // repair_from alias
 $routes->group('repair_from', static function ($routes) {
     $routes->get('/', 'RepairFrom::index');
+    $routes->match(['GET', 'POST'], 'query', 'RepairFrom::query');
     $routes->get('query/(:num)', 'RepairFrom::query/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'RepairFrom::edit/$1');
     $routes->match(['GET', 'POST'], 'edit', 'RepairFrom::edit');
@@ -617,6 +644,7 @@ $routes->group('repair_from', static function ($routes) {
 // repair_to alias
 $routes->group('repair_to', static function ($routes) {
     $routes->get('/', 'RepairTo::index');
+    $routes->match(['GET', 'POST'], 'query', 'RepairTo::query');
     $routes->get('query/(:num)', 'RepairTo::query/$1');
     $routes->get('detail/(:num)', 'RepairTo::detail/$1');
     $routes->get('jiedan/(:num)', 'RepairTo::jiedan/$1');
@@ -681,6 +709,7 @@ $routes->group('queryreportitem', static function ($routes) {
 // generate_report alias
 $routes->group('generate_report', static function ($routes) {
     $routes->get('/', 'GenerateReport::index');
+    $routes->match(['GET', 'POST'], 'query', 'GenerateReport::query');
     $routes->match(['GET', 'POST'], 'query/(:num)', 'GenerateReport::query/$1');
     $routes->match(['GET', 'POST'], 'generate', 'GenerateReport::generate');
     $routes->match(['GET', 'POST'], 'generate_report', 'GenerateReport::generateReport');
@@ -707,6 +736,7 @@ $routes->group('generatereport', static function ($routes) {
 // approve_setting alias
 $routes->group('approve_setting', static function ($routes) {
     $routes->get('/', 'ApproveSetting::index');
+    $routes->match(['GET', 'POST'], 'query', 'ApproveSetting::query');
     $routes->get('query/(:num)', 'ApproveSetting::query/$1');
     $routes->get('detail/(:num)', 'ApproveSetting::detail/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'ApproveSetting::edit/$1');
@@ -725,6 +755,7 @@ $routes->group('approve_setting', static function ($routes) {
 // approvesetting alias (no separator - for CI3 compatibility)
 $routes->group('approvesetting', static function ($routes) {
     $routes->get('/', 'ApproveSetting::index');
+    $routes->match(['GET', 'POST'], 'query', 'ApproveSetting::query');
     $routes->get('query/(:num)', 'ApproveSetting::query/$1');
     $routes->get('detail/(:num)', 'ApproveSetting::detail/$1');
     $routes->match(['GET', 'POST'], 'edit/(:num)', 'ApproveSetting::edit/$1');

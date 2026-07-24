@@ -62,13 +62,18 @@ class ApproveSetting extends AdminController
             $page = 1;
             $option = $this->getQueryOption();
             if (isset($option['search']) && $option['search']) {
-                $option['*search'] = "(fmd0103 like '%" . $option['search'] . "%' or fmd0104 like '%" . $option['search'] . "%')";
+                // 跳脫單引號等特殊字元，避免使用者輸入造成 SQL 錯誤
+                $search = $this->db->escapeLikeString($option['search']);
+                $option['*search'] = "(fmd0103 like '%" . $search . "%' or fmd0104 like '%" . $search . "%')";
                 unset($option['search']);
             }
             $this->setQueryOption($option);
         }
 
-        $option['*fmd0101'] = 'fmd0101 in (' . $this->fmd01Model->getByNewestId() . ')';
+        // 與 index() 相同：無資料時不可組出 "fmd0101 in ()"，會造成 SQL 語法錯誤
+        if ($newestId = $this->fmd01Model->getByNewestId()) {
+            $option['*fmd0101'] = 'fmd0101 in (' . $newestId . ')';
+        }
         $option['ent1002'] = $this->session->get('ent0101');
         $option['filter_dep'] = true;
 

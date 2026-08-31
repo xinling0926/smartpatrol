@@ -660,6 +660,45 @@ $routes->group('repair_to', static function ($routes) {
     $routes->match(['GET', 'POST'], 'export', 'RepairTo::export');
 });
 
+// repairfrom alias（JS 的 controller 變數為 strtolower('RepairFrom') = 'repairfrom'）
+$routes->group('repairfrom', static function ($routes) {
+    $routes->get('/', 'RepairFrom::index');
+    $routes->match(['GET', 'POST'], 'query', 'RepairFrom::query');
+    $routes->get('query/(:num)', 'RepairFrom::query/$1');
+    $routes->match(['GET', 'POST'], 'edit/(:num)', 'RepairFrom::edit/$1');
+    $routes->match(['GET', 'POST'], 'edit', 'RepairFrom::edit');
+    $routes->get('sendto/(:num)', 'RepairFrom::sendto/$1');
+    $routes->match(['GET', 'POST'], 'sendto_save/(:num)', 'RepairFrom::sendtoSave/$1');
+    $routes->match(['GET', 'POST'], 'sendto_save', 'RepairFrom::sendtoSave');
+    $routes->match(['GET', 'POST'], 'goback/(:num)', 'RepairFrom::goback/$1');
+    $routes->post('upload', 'RepairFrom::upload');
+    $routes->get('detail/(:num)', 'RepairFrom::detail/$1');
+    $routes->match(['GET', 'POST'], 'closed/(:num)', 'RepairFrom::closed/$1');
+    $routes->get('select_sys01/(:num)', 'RepairFrom::selectSys01/$1');
+    $routes->match(['GET', 'POST'], 'delete', 'RepairFrom::delete');
+    $routes->match(['GET', 'POST'], 'delete/', 'RepairFrom::delete');
+    $routes->match(['GET', 'POST'], 'export', 'RepairFrom::export');
+});
+
+// repairto alias（JS 的 controller 變數為 strtolower('RepairTo') = 'repairto'）
+$routes->group('repairto', static function ($routes) {
+    $routes->get('/', 'RepairTo::index');
+    $routes->match(['GET', 'POST'], 'query', 'RepairTo::query');
+    $routes->get('query/(:num)', 'RepairTo::query/$1');
+    $routes->get('detail/(:num)', 'RepairTo::detail/$1');
+    $routes->get('jiedan/(:num)', 'RepairTo::jiedan/$1');
+    $routes->match(['GET', 'POST'], 'save_jiedan/(:num)', 'RepairTo::saveJiedan/$1');
+    $routes->post('upload', 'RepairTo::upload');
+    $routes->get('addpad06/(:num)', 'RepairTo::addpad06/$1');
+    $routes->match(['GET', 'POST'], 'save_addpad06/(:num)', 'RepairTo::saveAddpad06/$1');
+    $routes->get('jiean/(:num)', 'RepairTo::jiean/$1');
+    $routes->match(['GET', 'POST'], 'save_jiean/(:num)', 'RepairTo::saveJiean/$1');
+    $routes->match(['GET', 'POST'], 'goback/(:num)', 'RepairTo::goback/$1');
+    $routes->match(['GET', 'POST'], 'closed/(:num)', 'RepairTo::closed/$1');
+    $routes->get('select_sys01/(:num)', 'RepairTo::selectSys01/$1');
+    $routes->match(['GET', 'POST'], 'export', 'RepairTo::export');
+});
+
 // query_report alias
 $routes->group('query_report', static function ($routes) {
     $routes->get('/', 'QueryReport::index');

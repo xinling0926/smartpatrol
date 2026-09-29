@@ -65,20 +65,26 @@ class FlutterApi extends Controller
     private function respond(callable $handler): ResponseInterface
     {
         if (! $this->request->is('post')) {
-            $data = ['status' => 'error', 'info' => 'method not allowed'];
+            $body = self::encode(['status' => 'error', 'info' => 'method not allowed']);
         } else {
             try {
-                $data = $handler($this->params());
+                $body = self::encode($handler($this->params()));
             } catch (\Throwable $e) {
                 log_message('error', '[FlutterApi] ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-                $data = ['status' => 'error', 'info' => self::SERVER_ERROR];
+                $body = self::encode(['status' => 'error', 'info' => self::SERVER_ERROR]);
             }
         }
 
         return $this->response
             ->setStatusCode(200)
             ->setContentType('application/json', 'UTF-8')
-            ->setBody(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+            ->setBody($body);
+    }
+
+    /** @param array<string, mixed> $data */
+    private static function encode(array $data): string
+    {
+        return json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
     /** @return array<string, string> 已 trim 的 POST 字串參數 */

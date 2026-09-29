@@ -27,7 +27,8 @@ use Config\Database;
  *    寫 fmd09z4,離線晚上傳的列可能早於 client 的 max;回看跟著真實時間,重送在期限後自然停止,
  *    client 的 max 被未來時間污染也不影響。複製產生的子表只有 z2,會隨表單送出,不在此重送。
  * 4. 範圍變動:client 已同步過且本機 dev01 列有異動(含 z2/z4 原為 NULL 的設備)→ 全部表改全量;
- *    限定部門的設備遇到 ent10 異動 → 表單相關表改全量。強制全量時表單不截斷(client 本地 max 可能早已大於這批的邊界)。
+ *    限定部門的設備,範圍內的部門有異動 → 表單相關表改全量。強制全量時,client 本地已有表單才不截斷
+ *    (其 max 可能早已大於這批的邊界);本地沒有表單時照常分頁。
  *    已知限制:部門跨企業搬移時,不限部門的設備不會重置(罕見,文件記載)。
  * 5. 表單相關列超過上限時在生效 z4 的邊界截斷並回 more=true(同一 z4 不拆開)。
  */
@@ -104,6 +105,9 @@ final class SyncDelta
         // 以「client 已同步過 + 本次回傳了有生效時間戳的本機列」判斷:原生 insert 建立的設備 z2/z4 皆 NULL,
         // client 送來的 dev01z4 會是空字串,不能只看 dev01 的時間戳。
         $synced = array_filter($ts, static fn (string $value): bool => $value !== '') !== [];
+        // 強制全量時,只有 client 本地已有表單才需要不截斷(其 max 可能早已大於這批的邊界);
+        // 本地沒有表單時照常分頁,client 的 max 由各批邊界決定
+        $clientHasForms = $ts['fmd01'] !== '';
         $dev01 = $this->rows($this->db->table('dev01')->select(self::DEV01_COLUMNS)->where('dev0101', $dev), 'dev01', $ts['dev01']);
         $this->put($out, 'dev01', $dev01);
         $resetForms = false;
@@ -112,11 +116,12 @@ final class SyncDelta
             $resetForms = true;
         }
 
-        // 規則 4:限定部門的設備遇到部門樹異動(新增/搬移部門)→ 表單相關表改全量
+        // 規則 4:限定部門的設備,範圍內的部門有異動(新增/搬入/改名)→ 表單相關表改全量
         $scope = $this->auth->departmentScope($device);
         $ent10 = $this->rows($this->db->table('ent10')->where('ent1002', $ent), 'ent10', $ts['ent10']);
         $this->put($out, 'ent10', $ent10);
-        if ($scope !== null && $ts['ent10'] !== '' && $ent10 !== []) {
+        $changedDepts = array_map(static fn (array $row): int => (int) $row['ent1001'], $ent10);
+        if ($scope !== null && $ts['ent10'] !== '' && array_intersect($changedDepts, $scope) !== []) {
             foreach (self::FORM_TABLES as $table) {
                 $ts[$table] = '';
             }
@@ -140,7 +145,7 @@ final class SyncDelta
 
         $formDepts = $scope === null ? $entDepts : array_values(array_intersect($entDepts, $scope));
         if ($formDepts !== []) {
-            $forms = $this->forms($formDepts, $ts, $resetForms);
+            $forms = $this->forms($formDepts, $ts, $resetForms && $clientHasForms);
             foreach ($forms['rows'] as $table => $rows) {
                 $this->put($out, $table, $rows);
             }

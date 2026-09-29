@@ -351,6 +351,30 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $this->assertSame(['status', 'ent10'], array_keys($json));
     }
 
+    public function testDepartmentChangeOutsideScopeDoesNotResetRestrictedDevice(): void
+    {
+        $token = (new ApiToken($this->db))->issue(1, 6);
+        // 部門 12 不在設備 6(限定部門 10)的範圍內,只是改名
+        $this->db->table('ent10')->where('ent1001', 12)->update(['ent1004' => '行政處', 'ent10z4' => '2026-04-01 00:00:00']);
+
+        $json = $this->sync(self::allTs('2026-03-15 00:00:00'), ['dev0101' => '6', 'dev0105' => Fixtures::DEV6], $token);
+
+        $this->assertSame(['status', 'ent10'], array_keys($json));
+    }
+
+    public function testForcedResetIsStillPaginatedWhenClientHasNoForms(): void
+    {
+        config('FlutterApi')->syncMaxRows = 1;
+        $token = (new ApiToken($this->db))->issue(1, 6);
+        $this->db->table('dev01')->where('dev0101', 6)->update(['dev0103' => 0, 'dev01z4' => '2026-04-01 00:00:00']);
+        $ts = ['dev01' => '2026-03-15 00:00:00', 'ent10' => '2026-03-15 00:00:00', 'sys01' => '2026-03-15 00:00:00'];
+
+        $json = $this->sync($ts, ['dev0101' => '6', 'dev0105' => Fixtures::DEV6], $token);
+
+        $this->assertSame([100], self::ids($json, 'fmd01'));
+        $this->assertTrue($json['more']);
+    }
+
     public function testNonPositiveRowLimitStillMakesProgress(): void
     {
         $auth = new \App\Libraries\DeviceAuth($this->db);

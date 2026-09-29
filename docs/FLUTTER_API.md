@@ -14,7 +14,9 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
 | 設定(token 天數 30、同步列上限 20000) | `app/Config/FlutterApi.php` |
 | 共用設備檢核 | `app/Libraries/DeviceAuth.php` |
 | `changepass` / `changeface`:設備檢核 + 使用者須屬設備企業 + 更新 `sys01z3/z4` | `app/Controllers/Webapi.php`、`app/Models/Sys01Model.php`(`touchUpdated`) |
-| 路由(`webapi` 群組內新增兩行) | `app/Config/Routes.php` |
+| `POST webapi/versionV2`:Flutter 版(private flavor)最新 APK 資訊(匿名) | `app/Controllers/FlutterApi.php`、`app/Libraries/FlutterApi/ApkRelease.php` |
+| 後台「Android 管理」上傳依 APK 套件名分流(Flutter 版 → `data/app_v2/` + sys10 `app2_*`) | `app/Controllers/SystemSetting.php` |
+| 路由(`webapi` 群組內新增三行) | `app/Config/Routes.php` |
 | 測試(SQLite 記憶體庫,66 tests) | `tests/flutterapi/*`、`tests/_support/FlutterApi/*` |
 
 ## 對舊 Java 版的影響
@@ -24,6 +26,15 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
   啟用且使用者屬於該企業(與舊版 `login` 的條件相同),行為與回應欄位不變。新增的拒絕情形:
   設備不符 / 未啟用 / 停用、企業停用、使用者不屬於設備企業(原本任何人都能改任何帳號的頭像)。
 - `sys01z4` 被更新後,舊版下次登入的增量 zip 會多帶該使用者一列(新雜湊/頭像),屬預期改善。
+
+## versionV2 / APK 發佈(M4c-2)
+
+- 後台上傳時以 APK 的套件名判斷:`tw.com.xinling.patrol` → 存成 `public/data/app_v2/patrol-{versionCode}.apk`(伺服器產生檔名、先寫 .tmp 再改名),
+  並寫入 sys10 `app2_version` / `app2_version_num` / `app2_download_url` / `app2_filesize` / `app2_sha256`(不存在就建立);
+  其他 APK 完全走原流程(舊 Java 版的 `app_*` 與 `webapi/version` 不變)。
+- 拒絕:版本號小於目前發佈版;相同版本號但內容不同;看起來是 Flutter 版卻無法解析(不會落到舊版槽位)。
+- `versionV2` 回傳目前發佈版(檔案須存在且大小相符),否則 `versionCode: 0`。app 端會再驗大小、SHA-256、套件名、版本與簽章。
+- 發版流程見 Flutter 專案 `docs/release-runbook.md`。
 
 ## syncdelta 規則摘要
 
@@ -45,11 +56,12 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
    請先 commit 或 stash。本分支的變更與那些修改不在同一段落。
 2. 部署會執行 `php spark migrate --all` → 建立 `api01`。確認正式庫原本沒有 `api01`
    (migration 使用 IF NOT EXISTS,已存在時會靜默略過)。
-3. **Authorization 標頭**:Apache + php-fpm 需把 `Authorization` 傳給 PHP。部署後以真實主機驗證:
+3. 確認 `public/data/app_v2/` 可由網站直接下載(與既有 `data/app/` 相同的靜態檔規則)。
+4. **Authorization 標頭**:Apache + php-fpm 需把 `Authorization` 傳給 PHP。部署後以真實主機驗證:
    先用測試帳號呼叫 `webapi/loginV2` 取得 token,再帶 `Authorization: Bearer <token>` 呼叫
    `webapi/syncdelta`,應回 `status=success`;若回 `token 失效`,檢查 `.htaccess` 的
    `E=HTTP_AUTHORIZATION` 規則與 php-fpm 設定(程式已同時讀 `REDIRECT_HTTP_AUTHORIZATION`)。
-4. production 的 log threshold(4)會記錄 `[loginV2]` 與 `[FlutterApi]` 的 error;密碼與 token 不會寫入 log。
+5. production 的 log threshold(4)會記錄 `[loginV2]` 與 `[FlutterApi]` 的 error;密碼與 token 不會寫入 log。
 
 ## 已知限制與後續
 

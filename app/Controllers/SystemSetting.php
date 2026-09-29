@@ -156,8 +156,8 @@ class SystemSetting extends AdminController
             if (($flutterApk['packageName'] ?? '') === ApkRelease::PACKAGE) {
                 return $this->publishFlutterApk($uploadedFile->getTempName(), $flutterApk);
             }
-            // 疑似 Flutter 版但解析失敗:不可落入舊版槽位覆蓋 app_* 設定與 data/app/ 檔案
-            if ($flutterApk === null && ApkRelease::mentionsPackage($uploadedFile->getTempName())) {
+            // 疑似 Flutter 版但解析失敗或解析結果套件名不符:不可落入舊版槽位覆蓋 app_* 設定與 data/app/ 檔案
+            if (($flutterApk['packageName'] ?? '') !== ApkRelease::PACKAGE && ApkRelease::mentionsPackage($uploadedFile->getTempName())) {
                 log_message('error', '[SystemSetting] 疑似 Flutter 版 APK 但無法解析,拒絕上傳');
 
                 return $this->response

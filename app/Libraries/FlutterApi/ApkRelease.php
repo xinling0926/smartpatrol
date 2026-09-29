@@ -118,8 +118,14 @@ final class ApkRelease
             if ($code < $current['versionCode']) {
                 throw new \InvalidArgumentException('版本號不可小於目前發佈的版本(' . $current['versionCode'] . ')');
             }
-            if ($code === $current['versionCode'] && ! hash_equals($current['sha256'], (string) @hash_file('sha256', $sourcePath))) {
-                throw new \InvalidArgumentException('相同版本號的內容不同,請提高 versionCode');
+            if ($code === $current['versionCode']) {
+                $sourceSha = @hash_file('sha256', $sourcePath);
+                if (! is_string($sourceSha) || $sourceSha === '') {
+                    throw new \RuntimeException('無法計算 APK 的 SHA-256');
+                }
+                if (! hash_equals($current['sha256'], $sourceSha)) {
+                    throw new \InvalidArgumentException('相同版本號的內容不同,請提高 versionCode');
+                }
             }
         }
 

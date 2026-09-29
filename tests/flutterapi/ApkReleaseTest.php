@@ -347,4 +347,39 @@ final class ApkReleaseTest extends FlutterApiTestCase
         $this->db->table('sys10')->where('sys1002', 'app2_download_url')->update(['sys1003' => 'data/app_v2/patrol-7.apk']);
         $this->assertNotNull($this->release->current());
     }
+
+    public function testParsedOtherPackageThatStillMentionsFlutterPackageIsDetected(): void
+    {
+        // 解析得到舊版套件名(inspect 不為 null),但 manifest 原始位元組仍含 Flutter 套件名:
+        // SystemSetting 用 (parsed package !== PACKAGE && mentionsPackage) 擋下這種檔案
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open(self::FIXTURES . 'legacy-2113.apk'));
+        $manifest = $zip->getFromName('AndroidManifest.xml');
+        $zip->close();
+        $path = $this->zipWithManifest('legacy-mentions-flutter.apk', $manifest . "\0\0" . mb_convert_encoding(ApkRelease::PACKAGE, 'UTF-16LE', 'UTF-8'));
+
+        $this->assertSame('cn.com.duit.smartpatrol', ApkRelease::inspect($path)['packageName']);
+        $this->assertTrue(ApkRelease::mentionsPackage($path));
+    }
+
+    public function testPublishThrowsRuntimeErrorWhenSourceCannotBeHashedForSameVersion(): void
+    {
+        $source = self::FIXTURES . 'patrol-7.apk';
+        $published = $this->release->publish($source, ApkRelease::inspect($source));
+        $settingsBefore = $this->settings();
+
+        try {
+            // 同版本號但來源檔讀不到 → 算不出 SHA-256,不能當成「內容不同」
+            $this->release->publish($this->root . 'missing.apk', ['packageName' => ApkRelease::PACKAGE, 'versionCode' => 7, 'versionName' => '1.2.3']);
+            $this->fail('無法計算 SHA-256 應丟例外');
+        } catch (\InvalidArgumentException $e) {
+            $this->fail('不應被當成內容不同:' . $e->getMessage());
+        } catch (\RuntimeException $e) {
+            $this->assertSame('無法計算 APK 的 SHA-256', $e->getMessage());
+        }
+
+        $this->assertSame($settingsBefore, $this->settings());
+        $this->assertSame($published, $this->release->current());
+        $this->assertFileEquals($source, $this->root . 'data/app_v2/patrol-7.apk');
+    }
 }

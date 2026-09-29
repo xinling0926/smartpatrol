@@ -2,7 +2,11 @@
 
 namespace App\Controllers;
 
+use App\Libraries\DeviceAuth;
+use App\Libraries\FlutterApi\ApiToken;
 use App\Libraries\FlutterApi\LoginV2;
+use App\Libraries\FlutterApi\SyncDelta;
+use App\Models\Sys01Model;
 use CodeIgniter\Controller;
 use CodeIgniter\HTTP\ResponseInterface;
 
@@ -22,6 +26,37 @@ class FlutterApi extends Controller
     public function loginV2(): ResponseInterface
     {
         return $this->respond(static fn (array $p): array => (new LoginV2())->handle($p));
+    }
+
+    /**
+     * 任何身分問題(設備不符/停用、token 無效/過期/不屬於此設備、token 使用者停用或不屬於設備企業)
+     * 一律回 token 失效,由 app 導回線上登入(loginV2 會給出具體原因)。
+     */
+    public function syncdelta(): ResponseInterface
+    {
+        return $this->respond(function (array $p): array {
+            $auth = new DeviceAuth();
+            [$code, $device] = $auth->find((int) ($p['dev0101'] ?? 0), $p['dev0105'] ?? '');
+            if ($code !== DeviceAuth::OK) {
+                return self::tokenInvalid();
+            }
+
+            $token = ApiToken::bearer(
+                $this->request->getHeaderLine('Authorization'),
+                (string) ($this->request->getServer('REDIRECT_HTTP_AUTHORIZATION') ?? '')
+            );
+            $sys0101 = (new ApiToken())->verify($token, (int) $device->dev0101);
+            if ($sys0101 === null) {
+                return self::tokenInvalid();
+            }
+
+            $user = model(Sys01Model::class)->find($sys0101);
+            if ($user === null || (int) $user->sys0108 === 0 || ! $auth->userInEnterprise($user, $device)) {
+                return self::tokenInvalid();
+            }
+
+            return (new SyncDelta($auth))->build($device, $p);
+        });
     }
 
     /**
@@ -57,5 +92,11 @@ class FlutterApi extends Controller
         }
 
         return $params;
+    }
+
+    /** @return array{status: string, info: string} */
+    private static function tokenInvalid(): array
+    {
+        return ['status' => 'error', 'info' => self::TOKEN_INVALID];
     }
 }

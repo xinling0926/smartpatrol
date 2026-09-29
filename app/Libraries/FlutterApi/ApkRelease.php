@@ -59,6 +59,42 @@ final class ApkRelease
     }
 
     /**
+     * APK 的 AndroidManifest.xml 內容是否含有 Flutter 版套件名(不需完整解析 binary XML)。
+     *
+     * 用來避免 inspect() 解析失敗時,Flutter 版 APK 被當成舊版 APK 處理。搜尋 binary XML 字串池的
+     * UTF-16LE 編碼,以及原樣 UTF-8 字串;無法開啟、沒有 manifest 或任何例外一律回 false。
+     */
+    public static function mentionsPackage(string $path): bool
+    {
+        if (! is_file($path)) {
+            return false;
+        }
+
+        try {
+            $zip = new \ZipArchive();
+            if ($zip->open($path) !== true) {
+                return false;
+            }
+
+            try {
+                $manifest = $zip->getFromName('AndroidManifest.xml');
+            } finally {
+                $zip->close();
+            }
+            if (! is_string($manifest) || $manifest === '') {
+                return false;
+            }
+
+            // 套件名皆為 ASCII,UTF-16LE 即每個字元後接一個 NUL
+            $utf16 = implode("\0", str_split(self::PACKAGE)) . "\0";
+
+            return strpos($manifest, $utf16) !== false || strpos($manifest, self::PACKAGE) !== false;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * 發佈新版:以伺服器產生的檔名 patrol-{versionCode}.apk 複製到 data/app_v2/,並寫入 sys10 app2_*。
      *
      * @param array{packageName?: string, versionCode?: int, versionName?: string} $apk inspect() 的結果
@@ -76,12 +112,32 @@ final class ApkRelease
             throw new \InvalidArgumentException('APK 缺少版本資訊');
         }
 
+        // 版本號不可倒退;同號只允許相同內容(冪等重送),不可換掉已發佈的檔案
+        $current = $this->current();
+        if ($current !== null) {
+            if ($code < $current['versionCode']) {
+                throw new \InvalidArgumentException('版本號不可小於目前發佈的版本(' . $current['versionCode'] . ')');
+            }
+            if ($code === $current['versionCode'] && ! hash_equals($current['sha256'], (string) @hash_file('sha256', $sourcePath))) {
+                throw new \InvalidArgumentException('相同版本號的內容不同,請提高 versionCode');
+            }
+        }
+
         $dir = $this->root . self::DIR;
         if (! is_dir($dir) && ! mkdir($dir, 0755, true) && ! is_dir($dir)) {
             throw new \RuntimeException('無法建立目錄 ' . self::DIR);
         }
         $file = self::DIR . "patrol-{$code}.apk";
-        if (! copy($sourcePath, $this->root . $file)) {
+        $tmp = $this->root . $file . '.tmp';
+        // 先寫暫存檔再 rename,避免下載端讀到寫到一半的檔案;任何失敗都清掉暫存檔
+        if (! @copy($sourcePath, $tmp)) {
+            @unlink($tmp);
+
+            throw new \RuntimeException('APK 儲存失敗');
+        }
+        if (! @rename($tmp, $this->root . $file)) {
+            @unlink($tmp);
+
             throw new \RuntimeException('APK 儲存失敗');
         }
         clearstatcache(true, $this->root . $file);
@@ -119,6 +175,13 @@ final class ApkRelease
         $sha = (string) ($values['app2_sha256'] ?? '');
         $size = (int) ($values['app2_filesize'] ?? 0);
         if ($code <= 0 || $file === '' || $size <= 0 || preg_match('/^[0-9a-f]{64}$/', $sha) !== 1) {
+            return null;
+        }
+
+        // 只接受 publish() 產生的檔名形狀,避免設定被改成路徑穿越或其他位置的檔案
+        if (preg_match('#^' . preg_quote(self::DIR, '#') . 'patrol-\d+\.apk$#D', $file) !== 1) {
+            log_message('error', '[ApkRelease] 發佈檔路徑格式不符:' . $file);
+
             return null;
         }
 

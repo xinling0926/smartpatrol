@@ -26,7 +26,11 @@ final class ApkReleaseTest extends FlutterApiTestCase
         foreach (glob($this->root . ApkRelease::DIR . '*') ?: [] as $file) {
             unlink($file);
         }
+        foreach (glob($this->root . '*.*') ?: [] as $file) {
+            @unlink($file);
+        }
         @unlink($this->root . 'not-an-apk');
+        @unlink($this->root . 'data/evil.apk');
         @rmdir($this->root . ApkRelease::DIR);
         @rmdir($this->root . 'data');
         @rmdir($this->root);
@@ -38,6 +42,28 @@ final class ApkReleaseTest extends FlutterApiTestCase
         $rows = $this->db->table('sys10')->select('sys1002, sys1003, sys1004')->like('sys1002', 'app2_', 'after')->get()->getResultArray();
 
         return array_column($rows, null, 'sys1002');
+    }
+
+    /** 內容與 patrol-7.apk 不同的另一份檔案(附加位元組) */
+    private function variantOfPatrol7(): string
+    {
+        $path = $this->root . 'variant.apk';
+        copy(self::FIXTURES . 'patrol-7.apk', $path);
+        file_put_contents($path, 'extra', FILE_APPEND);
+
+        return $path;
+    }
+
+    /** 建立只含一個 AndroidManifest.xml 條目的 zip */
+    private function zipWithManifest(string $name, string $manifest): string
+    {
+        $path = $this->root . $name;
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE));
+        $zip->addFromString('AndroidManifest.xml', $manifest);
+        $zip->close();
+
+        return $path;
     }
 
     public function testInspectReadsPackageAndVersion(): void
@@ -154,5 +180,171 @@ final class ApkReleaseTest extends FlutterApiTestCase
         $this->db->table('sys10')->where('sys1002', 'app2_sha256')->update(['sys1003' => 'not-a-hash']);
 
         $this->assertNull($this->release->current());
+    }
+
+    public function testMentionsPackageDetectsFlutterApkOnly(): void
+    {
+        $this->assertTrue(ApkRelease::mentionsPackage(self::FIXTURES . 'patrol-7.apk'));
+        $this->assertFalse(ApkRelease::mentionsPackage(self::FIXTURES . 'legacy-2113.apk'));
+    }
+
+    public function testMentionsPackageIsFalseForNonZipOrMissingFile(): void
+    {
+        file_put_contents($this->root . 'not-an-apk', 'tw.com.xinling.patrol but not a zip');
+
+        $this->assertFalse(ApkRelease::mentionsPackage($this->root . 'not-an-apk'));
+        $this->assertFalse(ApkRelease::mentionsPackage($this->root . 'missing.apk'));
+    }
+
+    public function testMentionsPackageIsFalseForZipWithoutManifest(): void
+    {
+        $path = $this->root . 'no-manifest.apk';
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path, \ZipArchive::CREATE | \ZipArchive::OVERWRITE));
+        $zip->addFromString('classes.dex', mb_convert_encoding('tw.com.xinling.patrol', 'UTF-16LE', 'UTF-8'));
+        $zip->close();
+
+        $this->assertFalse(ApkRelease::mentionsPackage($path));
+    }
+
+    public function testUnparsableManifestWithUtf16PackageIsInspectNullButMentioned(): void
+    {
+        $path = $this->zipWithManifest('broken-flutter.apk', mb_convert_encoding('xx tw.com.xinling.patrol yy', 'UTF-16LE', 'UTF-8'));
+
+        $this->assertNull(ApkRelease::inspect($path));
+        $this->assertTrue(ApkRelease::mentionsPackage($path));
+    }
+
+    public function testMentionsPackageAlsoMatchesPlainUtf8Manifest(): void
+    {
+        $path = $this->zipWithManifest('utf8-flutter.apk', 'xx tw.com.xinling.patrol yy');
+
+        $this->assertTrue(ApkRelease::mentionsPackage($path));
+    }
+
+    public function testMentionsPackageIsFalseForUnrelatedBrokenManifest(): void
+    {
+        $path = $this->zipWithManifest('broken-legacy.apk', mb_convert_encoding('xx cn.com.duit.smartpatrol yy', 'UTF-16LE', 'UTF-8'));
+
+        $this->assertNull(ApkRelease::inspect($path));
+        $this->assertFalse(ApkRelease::mentionsPackage($path));
+    }
+
+    public function testPublishLeavesNoTmpFileOnSuccess(): void
+    {
+        $source = self::FIXTURES . 'patrol-7.apk';
+        $this->release->publish($source, ApkRelease::inspect($source));
+
+        $this->assertSame([$this->root . 'data/app_v2/patrol-7.apk'], glob($this->root . 'data/app_v2/*'));
+    }
+
+    public function testPublishRemovesTmpFileWhenSourceCannotBeCopied(): void
+    {
+        try {
+            $this->release->publish($this->root . 'missing.apk', ['packageName' => ApkRelease::PACKAGE, 'versionCode' => 7, 'versionName' => '1.2.3']);
+            $this->fail('來源檔不存在應丟例外');
+        } catch (\RuntimeException $e) {
+            $this->assertNotSame('', $e->getMessage());
+        }
+
+        $this->assertSame([], glob($this->root . 'data/app_v2/*') ?: []);
+        $this->assertSame([], $this->settings());
+    }
+
+    public function testPublishRemovesTmpFileWhenRenameFails(): void
+    {
+        // 目標路徑已是目錄 → rename 失敗
+        $blocker = $this->root . 'data/app_v2/patrol-7.apk';
+        mkdir($blocker, 0755, true);
+
+        try {
+            $source = self::FIXTURES . 'patrol-7.apk';
+            try {
+                $this->release->publish($source, ApkRelease::inspect($source));
+                $this->fail('rename 失敗應丟例外');
+            } catch (\RuntimeException $e) {
+                $this->assertNotSame('', $e->getMessage());
+            }
+
+            $this->assertSame([$blocker], glob($this->root . 'data/app_v2/*'));
+            $this->assertSame([], $this->settings());
+        } finally {
+            rmdir($blocker);
+        }
+    }
+
+    public function testPublishRejectsSameVersionCodeWithDifferentContent(): void
+    {
+        $source = self::FIXTURES . 'patrol-7.apk';
+        $published = $this->release->publish($source, ApkRelease::inspect($source));
+        $settingsBefore = $this->settings();
+
+        try {
+            $this->release->publish($this->variantOfPatrol7(), ['packageName' => ApkRelease::PACKAGE, 'versionCode' => 7, 'versionName' => '1.2.3']);
+            $this->fail('相同版本號但內容不同應拒絕');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('versionCode', $e->getMessage());
+        }
+
+        $this->assertSame($settingsBefore, $this->settings());
+        $this->assertFileEquals($source, $this->root . 'data/app_v2/patrol-7.apk');
+        $this->assertSame($published, $this->release->current());
+        $this->assertSame([$this->root . 'data/app_v2/patrol-7.apk'], glob($this->root . 'data/app_v2/*'));
+    }
+
+    public function testPublishRejectsLowerVersionCode(): void
+    {
+        $source = self::FIXTURES . 'patrol-7.apk';
+        $published = $this->release->publish($source, ApkRelease::inspect($source));
+        $settingsBefore = $this->settings();
+
+        try {
+            $this->release->publish($source, ['packageName' => ApkRelease::PACKAGE, 'versionCode' => 6, 'versionName' => '1.2.2']);
+            $this->fail('版本號倒退應拒絕');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('7', $e->getMessage());
+        }
+
+        $this->assertSame($settingsBefore, $this->settings());
+        $this->assertSame($published, $this->release->current());
+        $this->assertFileDoesNotExist($this->root . 'data/app_v2/patrol-6.apk');
+    }
+
+    public function testPublishSameVersionCodeWithSameContentIsIdempotent(): void
+    {
+        $source = self::FIXTURES . 'patrol-7.apk';
+        $first = $this->release->publish($source, ApkRelease::inspect($source));
+        $current = $this->release->current();
+
+        $second = $this->release->publish($source, ApkRelease::inspect($source));
+
+        $this->assertSame($current, $second);
+        $this->assertSame($first, $second);
+        $this->assertSame($current, $this->release->current());
+        $this->assertCount(5, $this->settings());
+        $this->assertSame([$this->root . 'data/app_v2/patrol-7.apk'], glob($this->root . 'data/app_v2/*'));
+    }
+
+    public function testCurrentIsNullWhenDownloadUrlShapeIsUnexpected(): void
+    {
+        $source = self::FIXTURES . 'patrol-7.apk';
+        $this->release->publish($source, ApkRelease::inspect($source));
+        // 讓路徑穿越後的檔案真實存在且大小相符,確認擋下的是檔名形狀而不是檔案不存在
+        copy($source, $this->root . 'data/evil.apk');
+
+        foreach ([
+            'data/app_v2/../../x.apk',
+            'data/app_v2/../evil.apk',
+            'data/app_v2/patrol-7.apk.bak',
+            'data/app_v2/patrol-.apk',
+            "data/app_v2/patrol-7.apk\n",
+            'data/app/patrol-7.apk',
+        ] as $url) {
+            $this->db->table('sys10')->where('sys1002', 'app2_download_url')->update(['sys1003' => $url]);
+            $this->assertNull($this->release->current(), $url);
+        }
+
+        $this->db->table('sys10')->where('sys1002', 'app2_download_url')->update(['sys1003' => 'data/app_v2/patrol-7.apk']);
+        $this->assertNotNull($this->release->current());
     }
 }

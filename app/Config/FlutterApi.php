@@ -14,4 +14,7 @@ class FlutterApi extends BaseConfig
 
     /** syncdelta 單次回應中「表單 + 子表」資料列的上限;超過就在 z4 邊界截斷並回 more=true。 */
     public int $syncMaxRows = 20000;
+
+    /** Flutter 版 APK 發佈的網站根目錄(檔案放在其下的 data/app_v2/);測試可改為暫存目錄。 */
+    public string $releaseRoot = FCPATH;
 }

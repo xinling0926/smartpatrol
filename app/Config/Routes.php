@@ -492,6 +492,7 @@ $routes->group('webapi', static function ($routes) {
     // Flutter 版專用(舊 Java 版不呼叫;見 App\Controllers\FlutterApi)
     $routes->post('loginV2', 'FlutterApi::loginV2');
     $routes->post('syncdelta', 'FlutterApi::syncdelta');
+    $routes->post('versionV2', 'FlutterApi::versionV2');
     // Legacy routes
     $routes->post('upload', 'Webapi::addpad01');
     $routes->post('sync', 'Webapi::addpad01multi');

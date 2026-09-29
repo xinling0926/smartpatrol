@@ -2,6 +2,8 @@
 
 namespace App\Controllers;
 
+use App\Libraries\FlutterApi\ApkRelease;
+
 /**
  * SystemSetting Controller - 系統設定管理
  */
@@ -148,6 +150,13 @@ class SystemSetting extends AdminController
         $uploadedFile = !empty($uploadedFiles) ? $uploadedFiles[0] : null;
 
         if ($uploadedFile && $uploadedFile->isValid()) {
+            // Flutter 版 APK(套件名 tw.com.xinling.patrol)發佈到 data/app_v2/ 與 sys10 app2_*,
+            // 不動舊版 Java app 的 app_* 設定與 data/app/ 檔案;其他 APK 照原流程
+            $flutterApk = ApkRelease::inspect($uploadedFile->getTempName());
+            if (($flutterApk['packageName'] ?? '') === ApkRelease::PACKAGE) {
+                return $this->publishFlutterApk($uploadedFile->getTempName(), $flutterApk);
+            }
+
             $newName = $uploadedFile->getName();
 
             // 如果已存在同名檔案，將舊檔案重新命名為備份
@@ -215,6 +224,28 @@ class SystemSetting extends AdminController
                 ->setContentType('application/json')
                 ->setBody(json_encode(['files' => [['error' => $error]]]));
         }
+    }
+
+    /**
+     * 發佈 Flutter 版 APK(見 App\Libraries\FlutterApi\ApkRelease),回傳 jQuery File Upload 格式。
+     */
+    private function publishFlutterApk(string $tempPath, array $apk): \CodeIgniter\HTTP\ResponseInterface
+    {
+        try {
+            $release = (new ApkRelease())->publish($tempPath, $apk);
+            $files = [[
+                'name' => sprintf('Flutter 版 %s(%d)', $release['versionName'], $release['versionCode']),
+                'url'  => base_url($release['file']),
+                'size' => $release['filesize'],
+            ]];
+        } catch (\Throwable $e) {
+            log_message('error', '[SystemSetting] Flutter 版 APK 發佈失敗:' . $e->getMessage());
+            $files = [['error' => $e->getMessage()]];
+        }
+
+        return $this->response
+            ->setContentType('application/json')
+            ->setBody(json_encode(['files' => $files]));
     }
 
     /**

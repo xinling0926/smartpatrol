@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\DeviceAuth;
+use App\Libraries\FlutterApi\ApkRelease;
 use App\Libraries\FlutterApi\ApiToken;
 use App\Libraries\FlutterApi\LoginV2;
 use App\Libraries\FlutterApi\SyncDelta;
@@ -56,6 +57,22 @@ class FlutterApi extends Controller
             }
 
             return (new SyncDelta($auth))->build($device, $p);
+        });
+    }
+
+    /**
+     * Flutter 版(private flavor)最新 APK 資訊;匿名、無副作用(APK 本身放在公開目錄)。
+     * 尚未發佈或設定不完整時 versionCode 為 0,app 視為沒有更新。
+     */
+    public function versionV2(): ResponseInterface
+    {
+        return $this->respond(static function (array $p): array {
+            $release = (new ApkRelease())->current();
+            if ($release === null) {
+                return ['status' => 'success', 'info' => '', 'versionCode' => 0];
+            }
+
+            return ['status' => 'success', 'info' => '', 'package' => ApkRelease::PACKAGE] + $release;
         });
     }
 

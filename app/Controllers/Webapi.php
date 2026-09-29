@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use App\Libraries\DeviceAuth;
 use App\Libraries\User;
 
 /**
@@ -721,8 +722,14 @@ class Webapi extends BaseController
         $pass2 = trim($this->request->getPost('pass2') ?? '');
         $pass3 = trim($this->request->getPost('pass3') ?? '');
 
+        // 設備檢核:舊 Java 版每次都帶 dev0101/dev0105(Util.getParams),已註冊且啟用的設備不受影響
+        $deviceAuth = new DeviceAuth();
+        [$devCode, $device] = $deviceAuth->find($dev0101, $dev0105);
+
         if (!$sys0101) {
             $json['info'] = lang('Webapi.sys0101_empty');
+        } elseif ($devCode !== DeviceAuth::OK) {
+            $json['info'] = lang('Webapi.' . $devCode);
         } elseif (empty($pass1)) {
             $json['info'] = lang('Webapi.sys01_old_pass');
         } elseif (empty($pass2)) {
@@ -731,11 +738,13 @@ class Webapi extends BaseController
             $json['info'] = lang('Webapi.sys01_inconformity');
         } else {
             $user = $this->db->query("select * from sys01 where sys0101=?", [$sys0101])->getRow();
-            if (!$user) {
+            if (!$user || !$deviceAuth->userInEnterprise($user, $device)) {
                 $json['info'] = lang('Webapi.sys01_not_exists');
             } else {
                 if ($this->user->passwordVerify($user->sys0105, $pass1, $user->sys0106)) {
                     if ($this->user->changePassword($sys0101, $pass2)) {
+                        // 標記異動,Flutter 版 syncdelta 才會把新雜湊帶到其他設備
+                        $this->sys01Model->touchUpdated($sys0101);
                         $sys01 = $this->sys01Model->find($sys0101);
                         $json['sys0105'] = $sys01->sys0105;
                         $json['sys0106'] = $sys01->sys0106;
@@ -765,7 +774,21 @@ class Webapi extends BaseController
         $json = ['status' => 'fail', 'info' => lang('Webapi.face_upload_fail')];
 
         $dev0101 = (int)($this->request->getPost('dev0101') ?? 0);
+        $dev0105 = trim($this->request->getPost('dev0105') ?? '');
         $sys0101 = (int)($this->request->getPost('sys0101') ?? 0);
+
+        // 設備與使用者檢核:原本任何人都能改任何帳號的頭像(舊 Java 版 multipart 也會帶 dev0101/dev0105)
+        $deviceAuth = new DeviceAuth();
+        [$devCode, $device] = $deviceAuth->find($dev0101, $dev0105);
+        if ($devCode !== DeviceAuth::OK) {
+            $json['info'] = lang('Webapi.' . $devCode);
+            return $this->jsonResponse($json);
+        }
+        $user = $sys0101 > 0 ? $this->sys01Model->find($sys0101) : null;
+        if (!$user || !$deviceAuth->userInEnterprise($user, $device)) {
+            $json['info'] = lang('Webapi.sys01_not_exists');
+            return $this->jsonResponse($json);
+        }
 
         $path = FCPATH . 'data/avatar';
         if (!file_exists($path) && !mkdir($path, 0777, true)) {
@@ -785,6 +808,8 @@ class Webapi extends BaseController
         if ($file && $file->isValid() && !$file->hasMoved()) {
             $file->move($path, $sys0117);
             $this->db->query("update sys01 set sys0117=? where sys0101=?", [$sys0117, $sys0101]);
+            // 標記異動,Flutter 版 syncdelta 才會把新頭像帶到其他設備
+            $this->sys01Model->touchUpdated($sys0101);
             $json['status'] = 'success';
             $json['info'] = lang('Webapi.face_upload_success');
             $this->dev01Model->update($dev0101, ['dev0109' => date('Y-m-d H:i:s')]);

@@ -122,6 +122,20 @@ class Sys01Model extends BaseModel
     }
 
     /**
+     * 標記使用者資料已異動(sys01z3/z4)。changePassword/changeface 走原生更新、不經 BaseModel::saveData,
+     * 必須顯式呼叫,Flutter 版 syncdelta 才會把新雜湊/頭像帶到其他設備。
+     */
+    public function touchUpdated(int $sys0101, ?int $by = null): bool
+    {
+        return $this->db->table('sys01')
+            ->where('sys0101', $sys0101)
+            ->update([
+                'sys01z3' => $by ?? $sys0101,
+                'sys01z4' => date('Y-m-d H:i:s'),
+            ]);
+    }
+
+    /**
      * 清除登入失敗紀錄
      */
     public function clearLoginAttempts(string $identity): bool

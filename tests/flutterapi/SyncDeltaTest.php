@@ -78,6 +78,17 @@ final class SyncDeltaTest extends FlutterApiTestCase
         return array_fill_keys(self::TABLES, $ts);
     }
 
+    /** @return array<string, string> fmd02~fmd09 都是 $ts */
+    private static function childTs(string $ts): array
+    {
+        $out = [];
+        foreach (range(2, 9) as $n) {
+            $out[sprintf('fmd%02d', $n)] = $ts;
+        }
+
+        return $out;
+    }
+
     public function testInvalidTokenOrDeviceMismatch(): void
     {
         $invalid = ['status' => 'error', 'info' => 'token 失效'];
@@ -221,11 +232,11 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $this->assertSame([1002], self::ids($first, 'fmd02'));
         $this->assertTrue($first['more']);
 
-        $second = $this->sync(['fmd01' => '2026-02-01 00:00:00']);
+        $second = $this->sync(['fmd01' => '2026-02-01 00:00:00'] + self::childTs('2026-02-01 00:00:00'));
         $this->assertSame([102], self::ids($second, 'fmd01'));
         $this->assertTrue($second['more']);
 
-        $third = $this->sync(['fmd01' => '2026-02-02 00:00:00']);
+        $third = $this->sync(['fmd01' => '2026-02-02 00:00:00'] + self::childTs('2026-02-01 00:00:00'));
         $this->assertSame([101], self::ids($third, 'fmd01'));
         $this->assertSame([1012], self::ids($third, 'fmd02'));
         $this->assertArrayNotHasKey('more', $third);
@@ -239,6 +250,115 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $json = $this->sync();
 
         $this->assertSame([100, 105], self::ids($json, 'fmd01'));
+        $this->assertTrue($json['more']);
+    }
+
+    public function testEmptyChildTimestampMeansFullForThatTable(): void
+    {
+        $ts = self::allTs('2026-12-31 00:00:00');
+        $ts['fmd05'] = '';
+
+        $json = $this->sync($ts);
+
+        $this->assertSame(['status', 'fmd05'], array_keys($json));
+        $this->assertSame([1005, 1015], self::ids($json, 'fmd05'));
+    }
+
+    public function testLateUploadedChildWithOlderDeviceTimeIsStillSent(): void
+    {
+        // regtags 以裝置時間寫 fmd09z4:離線晚上傳,時間戳早於 client 目前的 max
+        $this->db->table('fmd09')->where('fmd0901', 1009)->update(['fmd09z4' => '2026-03-10 00:00:00']);
+
+        $json = $this->sync(self::allTs('2026-03-15 00:00:00'));
+
+        $this->assertSame([1009], self::ids($json, 'fmd09'));
+    }
+
+    public function testRecentlyClonedChildrenAreNotResentAsOwnChanges(): void
+    {
+        // 複製產生的子表只有 z2:即使很新也只隨表單送出,不當作子表自身異動
+        $this->db->table('fmd02')->where('fmd0201', 1002)->update(['fmd02z2' => date('Y-m-d H:i:s', time() - 3600)]);
+
+        $this->assertSame(['status' => 'success'], $this->sync(self::allTs(date('Y-m-d H:i:s', time() - 60))));
+    }
+
+    public function testRowsWrittenInTheLastSecondsWaitForNextSync(): void
+    {
+        $this->fx->insert('fmd10', ['fmd1001' => 9, 'fmd1002' => 'n9', 'fmd1010' => 1, 'fmd1012' => 1, 'fmd10z2' => date('Y-m-d H:i:s')]);
+        $this->assertSame([1, 2], self::ids($this->sync(), 'fmd10'));
+
+        $this->db->table('fmd10')->where('fmd1001', 9)->update(['fmd10z2' => date('Y-m-d H:i:s', time() - 10)]);
+        $this->assertSame([1, 2, 9], self::ids($this->sync(), 'fmd10'));
+    }
+
+    public function testRowsWithoutTimestampsAreIncludedInFullSync(): void
+    {
+        $this->db->table('dev01')->where('dev0101', 5)->update(['dev01z2' => null]);
+
+        $json = $this->sync();
+
+        $this->assertSame([5], self::ids($json, 'dev01'));
+        $this->assertNull($json['dev01'][0]['dev01z4']);
+    }
+
+    public function testEffectiveTimestampIsLaterOfZ2AndZ4(): void
+    {
+        $this->db->table('fmd01')->where('fmd0101', 100)->update(['fmd01z4' => '2026-01-05 00:00:00']);
+
+        $json = $this->sync();
+
+        $form100 = array_values(array_filter($json['fmd01'], static fn (array $r): bool => (int) $r['fmd0101'] === 100))[0];
+        $this->assertSame('2026-02-01 00:00:00', $form100['fmd01z4']);
+    }
+
+    public function testDeviceChangeForcesUnboundedFullResync(): void
+    {
+        config('FlutterApi')->syncMaxRows = 1;
+        $token = (new ApiToken($this->db))->issue(1, 6);
+        // 管理者把設備 6 改成不限部門
+        $this->db->table('dev01')->where('dev0101', 6)->update(['dev0103' => 0, 'dev01z4' => '2026-04-01 00:00:00']);
+
+        $json = $this->sync(self::allTs('2026-03-15 00:00:00'), ['dev0101' => '6', 'dev0105' => Fixtures::DEV6], $token);
+
+        $this->assertSame([6], self::ids($json, 'dev01'));
+        $this->assertSame([100, 101, 102], self::ids($json, 'fmd01'));
+        $this->assertSame([1002, 1012], self::ids($json, 'fmd02'));
+        $this->assertSame([1, 2, 4, 5], self::ids($json, 'sys01'));
+        $this->assertSame([10, 11, 12, 13], self::ids($json, 'ent10'));
+        $this->assertArrayNotHasKey('more', $json);
+    }
+
+    public function testDepartmentTreeChangeResendsFormsToRestrictedDevice(): void
+    {
+        $token = (new ApiToken($this->db))->issue(1, 6);
+        // 部門 12 搬到 11 底下 → 進入設備 6(限定部門 10)的範圍
+        $this->db->table('ent10')->where('ent1001', 12)->update(['ent1005' => 11, 'ent10z4' => '2026-04-01 00:00:00']);
+
+        $json = $this->sync(self::allTs('2026-03-15 00:00:00'), ['dev0101' => '6', 'dev0105' => Fixtures::DEV6], $token);
+
+        $this->assertSame([12], self::ids($json, 'ent10'));
+        $this->assertSame([100, 101, 102], self::ids($json, 'fmd01'));
+        $this->assertSame([1002, 1012], self::ids($json, 'fmd02'));
+        $this->assertArrayNotHasKey('sys01', $json);
+    }
+
+    public function testDepartmentTreeChangeDoesNotResetUnrestrictedDevice(): void
+    {
+        $this->db->table('ent10')->where('ent1001', 12)->update(['ent1005' => 11, 'ent10z4' => '2026-04-01 00:00:00']);
+
+        $json = $this->sync(self::allTs('2026-03-15 00:00:00'));
+
+        $this->assertSame(['status', 'ent10'], array_keys($json));
+    }
+
+    public function testNonPositiveRowLimitStillMakesProgress(): void
+    {
+        $auth = new \App\Libraries\DeviceAuth($this->db);
+        $device = $auth->find(5, Fixtures::DEV5)[1];
+
+        $json = (new \App\Libraries\FlutterApi\SyncDelta($auth, $this->db, 0))->build($device, []);
+
+        $this->assertSame([100], self::ids($json, 'fmd01'));
         $this->assertTrue($json['more']);
     }
 }

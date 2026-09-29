@@ -489,6 +489,8 @@ $routes->group('webapi', static function ($routes) {
     $routes->match(['GET', 'POST'], 'regtags', 'Webapi::regtags');
     $routes->match(['GET', 'POST'], 'photograph', 'Webapi::photograph');
     $routes->post('messageAck/(:alpha)', 'Webapi::messageAck/$1');
+    // Flutter 版專用(舊 Java 版不呼叫;見 App\Controllers\FlutterApi)
+    $routes->post('loginV2', 'FlutterApi::loginV2');
     // Legacy routes
     $routes->post('upload', 'Webapi::addpad01');
     $routes->post('sync', 'Webapi::addpad01multi');

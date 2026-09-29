@@ -15,6 +15,10 @@ use Config\Database;
  * - 帳號不存在與密碼錯誤回同一訊息(避免帳號探測)
  * - dev0107(推播 token)只在登入成功後寫入;失敗一律 status=error
  * - 企業歸屬檢查在寫入任何成功紀錄之前
+ * - 帳號不存在也計入登入嘗試次數(舊版不計)
+ * - dev0111 存 'v' + version 截斷至 10 字元(不做舊版的數字版本對照表)
+ * - AD 帳號登入成功時,除同步本地密碼雜湊外,也標記 sys01 已異動(touchUpdated),讓 syncdelta 帶到其他設備
+ * - AD 驗證拋例外(設定/連線錯誤)不當成密碼錯誤:不計入嘗試次數,由 controller 記 error log 並回通用伺服器錯誤
  */
 final class LoginV2
 {
@@ -99,7 +103,9 @@ final class LoginV2
         if ((string) ($account->sys0121 ?? '0') === '1') {
             // AD 帳號:比照舊版,AD 驗證通過後把密碼同步成本地雜湊(供離線登入),
             // 並標記異動讓 syncdelta 把新雜湊帶到其他設備
-            if (! $this->quietly(fn () => $this->user->adVerify($identity, $password), false)) {
+            // adVerify 回 false 才是密碼錯誤;例外(AD 設定/連線問題)是基礎設施錯誤,刻意往上拋,
+            // 由 FlutterApi::respond 記 error log 並回伺服器錯誤,且不計入登入嘗試次數
+            if (! $this->user->adVerify($identity, $password)) {
                 return false;
             }
             $this->user->changePassword((int) $account->sys0101, $password);
@@ -153,14 +159,15 @@ final class LoginV2
 
     /**
      * 舊版登入紀錄/鎖定表(log01/log02)欄位型別與 User 程式不一致,可能拋例外;
-     * 記 warning 後回傳 $fallback,不讓登入因此失敗。
+     * 記 error(production 的 log 門檻為 4,warning 會被丟棄)後回傳 $fallback,不讓登入因此失敗。
+     * 只記例外類別與訊息,不記密碼或 token。
      */
     private function quietly(callable $fn, mixed $fallback = null): mixed
     {
         try {
             return $fn();
         } catch (\Throwable $e) {
-            log_message('warning', '[loginV2] ' . get_class($e) . ': ' . $e->getMessage());
+            log_message('error', '[loginV2] ' . get_class($e) . ': ' . $e->getMessage());
 
             return $fallback;
         }

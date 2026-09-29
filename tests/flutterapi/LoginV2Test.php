@@ -1,6 +1,9 @@
 <?php
 
+use App\Controllers\FlutterApi;
 use App\Libraries\FlutterApi\ApiToken;
+use App\Libraries\FlutterApi\LoginV2;
+use App\Libraries\User;
 use CodeIgniter\Test\FeatureTestTrait;
 use Tests\Support\FlutterApi\Fixtures;
 use Tests\Support\FlutterApi\FlutterApiTestCase;
@@ -35,6 +38,12 @@ final class LoginV2Test extends FlutterApiTestCase
     private function device(int $id): object
     {
         return $this->db->table('dev01')->where('dev0101', $id)->get()->getRow();
+    }
+
+    /** @return array{status: string, info: string} */
+    private static function error(string $info): array
+    {
+        return ['status' => 'error', 'info' => $info];
     }
 
     private static function deviceError(string $key): string
@@ -106,11 +115,11 @@ final class LoginV2Test extends FlutterApiTestCase
 
     public function testDeviceRejectionsMatchLegacyMessages(): void
     {
-        $this->assertSame(lang('Webapi.dev01_not_exists'), $this->login(['dev0105' => ''])['info']);
-        $this->assertSame(lang('Webapi.dev01_not_exists'), $this->login(['dev0105' => Fixtures::DEV6])['info']);
-        $this->assertSame(self::deviceError('dev01_not_enable'), $this->login(['dev0101' => '7', 'dev0105' => Fixtures::DEV7])['info']);
-        $this->assertSame(self::deviceError('dev01_disable'), $this->login(['dev0101' => '8', 'dev0105' => Fixtures::DEV8])['info']);
-        $this->assertSame(self::deviceError('ent10_disable'), $this->login(['dev0101' => '10', 'dev0105' => Fixtures::DEV10])['info']);
+        $this->assertSame(self::error(lang('Webapi.dev01_not_exists')), $this->login(['dev0105' => '']));
+        $this->assertSame(self::error(lang('Webapi.dev01_not_exists')), $this->login(['dev0105' => Fixtures::DEV6]));
+        $this->assertSame(self::error(self::deviceError('dev01_not_enable')), $this->login(['dev0101' => '7', 'dev0105' => Fixtures::DEV7]));
+        $this->assertSame(self::error(self::deviceError('dev01_disable')), $this->login(['dev0101' => '8', 'dev0105' => Fixtures::DEV8]));
+        $this->assertSame(self::error(self::deviceError('ent10_disable')), $this->login(['dev0101' => '10', 'dev0105' => Fixtures::DEV10]));
         $this->assertSame(0, $this->db->table('api01')->countAllResults());
     }
 
@@ -147,9 +156,54 @@ final class LoginV2Test extends FlutterApiTestCase
         );
     }
 
-    public function testAdAccountWithoutDirectoryIsLoginFailNotServerError(): void
+    public function testAdVerifyInfrastructureFailureIsServerErrorAndNotCountedAsAttempt(): void
     {
-        $this->assertSame(['status' => 'error', 'info' => lang('Webapi.user_login_fail')], $this->login(['user' => 'eve']));
+        // 目前 User::adVerify 會拋例外(shared code 的設定鍵不一致):屬基礎設施/設定錯誤,不是密碼錯誤
+        $this->assertSame(self::error(FlutterApi::SERVER_ERROR), $this->login(['user' => 'eve']));
+        $this->assertSame(0, $this->db->table('log01')->where('log0102', 'eve')->countAllResults());
+    }
+
+    /** @param bool $verifies adVerify 的回傳值 */
+    private function loginV2WithAdResult(bool $verifies): array
+    {
+        $user = new class ($verifies) extends User {
+            public function __construct(private bool $verifies)
+            {
+                parent::__construct();
+            }
+
+            public function adVerify(string $identity, string $password): bool
+            {
+                return $this->verifies;
+            }
+        };
+
+        return (new LoginV2($this->db, null, null, $user))->handle([
+            'user' => 'eve', 'pass' => Fixtures::PASS, 'dev0101' => '5', 'dev0105' => Fixtures::DEV5,
+            'version' => '4.0.0', 'os_model' => 'Pixel',
+        ]);
+    }
+
+    public function testAdAccountSuccessSyncsLocalPasswordAndMarksUserUpdated(): void
+    {
+        $before = $this->db->table('sys01')->where('sys0101', 5)->get()->getRow();
+        $this->assertNull($before->sys01z4);
+
+        $json = $this->loginV2WithAdResult(true);
+
+        $this->assertSame('success', $json['status']);
+        $this->assertSame(5, $json['sys0101']);
+        $after = $this->db->table('sys01')->where('sys0101', 5)->get()->getRow();
+        $this->assertNotSame($before->sys0105, $after->sys0105);
+        $this->assertNotSame($before->sys0106, $after->sys0106);
+        $this->assertSame(sha1($after->sys0106 . Fixtures::PASS), $after->sys0105);
+        $this->assertNotNull($after->sys01z4);
+    }
+
+    public function testAdAccountWrongPasswordIsLoginFailAndCounted(): void
+    {
+        $this->assertSame(self::error(lang('Webapi.user_login_fail')), $this->loginV2WithAdResult(false));
+        $this->assertSame(1, $this->db->table('log01')->where('log0102', 'eve')->countAllResults());
     }
 
     public function testBrokenLoginAttemptTablesDoNotBlockLogin(): void

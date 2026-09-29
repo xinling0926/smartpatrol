@@ -232,11 +232,11 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $this->assertSame([1002], self::ids($first, 'fmd02'));
         $this->assertTrue($first['more']);
 
-        $second = $this->sync(['fmd01' => '2026-02-01 00:00:00'] + self::childTs('2026-02-01 00:00:00'));
+        $second = $this->sync(['fmd01' => '2026-02-01 00:00:00', 'dev01' => Fixtures::OLD] + self::childTs('2026-02-01 00:00:00'));
         $this->assertSame([102], self::ids($second, 'fmd01'));
         $this->assertTrue($second['more']);
 
-        $third = $this->sync(['fmd01' => '2026-02-02 00:00:00'] + self::childTs('2026-02-01 00:00:00'));
+        $third = $this->sync(['fmd01' => '2026-02-02 00:00:00', 'dev01' => Fixtures::OLD] + self::childTs('2026-02-01 00:00:00'));
         $this->assertSame([101], self::ids($third, 'fmd01'));
         $this->assertSame([1012], self::ids($third, 'fmd02'));
         $this->assertArrayNotHasKey('more', $third);
@@ -266,10 +266,10 @@ final class SyncDeltaTest extends FlutterApiTestCase
 
     public function testLateUploadedChildWithOlderDeviceTimeIsStillSent(): void
     {
-        // regtags 以裝置時間寫 fmd09z4:離線晚上傳,時間戳早於 client 目前的 max
-        $this->db->table('fmd09')->where('fmd0901', 1009)->update(['fmd09z4' => '2026-03-10 00:00:00']);
+        // regtags 以裝置時間寫 fmd09z4:離線晚上傳,時間戳早於 client 目前的 max(仍在 30 天內)
+        $this->db->table('fmd09')->where('fmd0901', 1009)->update(['fmd09z4' => date('Y-m-d H:i:s', time() - 5 * 86400)]);
 
-        $json = $this->sync(self::allTs('2026-03-15 00:00:00'));
+        $json = $this->sync(self::allTs(date('Y-m-d H:i:s', time() - 86400)));
 
         $this->assertSame([1009], self::ids($json, 'fmd09'));
     }
@@ -360,5 +360,51 @@ final class SyncDeltaTest extends FlutterApiTestCase
 
         $this->assertSame([100], self::ids($json, 'fmd01'));
         $this->assertTrue($json['more']);
+    }
+
+    public function testFutureDatedChildTimestampDoesNotHideLaterChanges(): void
+    {
+        // client 的 max(fmd09z4) 被裝置時間在未來的列污染
+        $this->db->table('fmd09')->where('fmd0901', 1019)->update(['fmd09z4' => date('Y-m-d H:i:s', time() - 86400)]);
+        $ts = self::allTs('2026-03-15 00:00:00');
+        $ts['fmd09'] = '2099-01-01 00:00:00';
+
+        $this->assertSame([1019], self::ids($this->sync($ts), 'fmd09'));
+    }
+
+    public function testRecentZ4IsHeldEvenWhenZ2IsOld(): void
+    {
+        $this->db->table('fmd10')->where('fmd1001', 1)->update(['fmd10z4' => date('Y-m-d H:i:s')]);
+        $this->assertSame([2], self::ids($this->sync(), 'fmd10'));
+
+        $this->db->table('fmd10')->where('fmd1001', 1)->update(['fmd10z4' => date('Y-m-d H:i:s', time() - 10)]);
+        $this->assertSame([1, 2], self::ids($this->sync(), 'fmd10'));
+    }
+
+    public function testDeviceChangeResetsEvenWhenDeviceRowHadNoTimestamps(): void
+    {
+        $token = (new ApiToken($this->db))->issue(1, 6);
+        // 原生 insert 建立的設備:z2/z4 皆 NULL → client 本地 max(dev01z4) 為空,送空字串
+        $this->db->table('dev01')->where('dev0101', 6)->update(['dev01z2' => null]);
+        $ts = self::allTs('2026-03-15 00:00:00');
+        $ts['dev01'] = '';
+        $params = ['dev0101' => '6', 'dev0105' => Fixtures::DEV6];
+
+        $this->assertSame([], self::ids($this->sync($ts, $params, $token), 'fmd01'));
+
+        $this->db->table('dev01')->where('dev0101', 6)->update(['dev0103' => 0, 'dev01z4' => '2026-04-01 00:00:00']);
+        $this->assertSame([100, 101, 102], self::ids($this->sync($ts, $params, $token), 'fmd01'));
+    }
+
+    public function testDeviceChangeResetFiresOnlyOnce(): void
+    {
+        $token = (new ApiToken($this->db))->issue(1, 6);
+        $params = ['dev0101' => '6', 'dev0105' => Fixtures::DEV6];
+        $this->db->table('dev01')->where('dev0101', 6)->update(['dev0103' => 0, 'dev01z4' => '2026-04-01 00:00:00']);
+        $this->assertSame([100, 101, 102], self::ids($this->sync(self::allTs('2026-03-15 00:00:00'), $params, $token), 'fmd01'));
+
+        $ts = self::allTs('2026-03-15 00:00:00');
+        $ts['dev01'] = '2026-04-01 00:00:00';
+        $this->assertSame(['status' => 'success'], $this->sync($ts, $params, $token));
     }
 }

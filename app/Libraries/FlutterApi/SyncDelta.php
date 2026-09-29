@@ -23,10 +23,12 @@ use Config\Database;
  *    輸出的 {表}z4 = 生效時間戳。不合法或空的時間戳 = 該表全量。
  * 2. 沉澱:頂層表只送 z2、z4 都早於「現在 − SETTLE_SECONDS」的列,同一秒稍後才 commit 的列留到下次,
  *    否則 client 以 max 嚴格大於續拉會永久漏掉。
- * 3. 子表自身異動(其他啟用表單):只看 z4,回看 CHILD_LOOKBACK_DAYS 天——regtags 以裝置時間寫 fmd09z4,
- *    離線晚上傳的列可能早於 client 的 max;複製產生的子表只有 z2,會隨表單送出,不在此重送。
- * 4. 範圍變動:本機 dev01 有異動 → 全部表改全量;限定部門的設備遇到 ent10 異動 → 表單相關表改全量。
- *    強制全量時表單不截斷(client 本地 max 可能早已大於這批的邊界)。
+ * 3. 子表自身異動(其他啟用表單):只看 z4 > min(client 的 max, 現在 − CHILD_LOOKBACK_DAYS 天)——regtags 以裝置時間
+ *    寫 fmd09z4,離線晚上傳的列可能早於 client 的 max;回看跟著真實時間,重送在期限後自然停止,
+ *    client 的 max 被未來時間污染也不影響。複製產生的子表只有 z2,會隨表單送出,不在此重送。
+ * 4. 範圍變動:client 已同步過且本機 dev01 列有異動(含 z2/z4 原為 NULL 的設備)→ 全部表改全量;
+ *    限定部門的設備遇到 ent10 異動 → 表單相關表改全量。強制全量時表單不截斷(client 本地 max 可能早已大於這批的邊界)。
+ *    已知限制:部門跨企業搬移時,不限部門的設備不會重置(罕見,文件記載)。
  * 5. 表單相關列超過上限時在生效 z4 的邊界截斷並回 more=true(同一 z4 不拆開)。
  */
 final class SyncDelta
@@ -98,11 +100,14 @@ final class SyncDelta
         }
         $out = ['status' => 'success'];
 
-        // 規則 4:本機設備有異動(可能改了企業或限定部門)→ 全部改全量
+        // 規則 4:本機設備有異動(可能改了企業或限定部門)→ 全部改全量。
+        // 以「client 已同步過 + 本次回傳了有生效時間戳的本機列」判斷:原生 insert 建立的設備 z2/z4 皆 NULL,
+        // client 送來的 dev01z4 會是空字串,不能只看 dev01 的時間戳。
+        $synced = array_filter($ts, static fn (string $value): bool => $value !== '') !== [];
         $dev01 = $this->rows($this->db->table('dev01')->select(self::DEV01_COLUMNS)->where('dev0101', $dev), 'dev01', $ts['dev01']);
         $this->put($out, 'dev01', $dev01);
         $resetForms = false;
-        if ($ts['dev01'] !== '' && $dev01 !== []) {
+        if ($synced && $dev01 !== [] && $dev01[0]['dev01z4'] !== null) {
             $ts = array_fill_keys(self::TABLES, '');
             $resetForms = true;
         }
@@ -237,7 +242,7 @@ final class SyncDelta
     }
 
     /**
-     * 規則 3:子表自身異動。ts 為空 → 這些表單的全部子表;否則只看 z4 並回看 CHILD_LOOKBACK_DAYS 天。
+     * 規則 3:子表自身異動。ts 為空 → 這些表單的全部子表;否則只看 z4 > min(ts, 現在 − CHILD_LOOKBACK_DAYS 天)。
      * 不套沉澱過濾:裝置時間可能在未來,套了會永遠送不出。
      *
      * @param list<int> $formIds
@@ -246,7 +251,7 @@ final class SyncDelta
      */
     private function childOwnChanges(string $table, string $fk, array $formIds, string $ts): array
     {
-        $since = $ts === '' ? '' : date('Y-m-d H:i:s', min((int) strtotime($ts), time()) - self::CHILD_LOOKBACK_DAYS * 86400);
+        $since = $ts === '' ? '' : min($ts, date('Y-m-d H:i:s', time() - self::CHILD_LOOKBACK_DAYS * 86400));
         $rows = [];
         foreach (array_chunk($formIds, self::CHUNK) as $chunk) {
             $builder = $this->db->table($table)->whereIn($fk, $chunk);

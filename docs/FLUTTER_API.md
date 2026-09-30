@@ -16,6 +16,7 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
 | `changepass` / `changeface`:設備檢核 + 使用者須屬設備企業 + 更新 `sys01z3/z4` | `app/Controllers/Webapi.php`、`app/Models/Sys01Model.php`(`touchUpdated`) |
 | `POST webapi/versionV2`:Flutter 版(private flavor)最新 APK 資訊(匿名) | `app/Controllers/FlutterApi.php`、`app/Libraries/FlutterApi/ApkRelease.php` |
 | 後台「Android 管理」上傳依 APK 套件名分流(Flutter 版 → `data/app_v2/` + sys10 `app2_*`) | `app/Controllers/SystemSetting.php` |
+| `messageAck/receive|read`(舊端點)邏輯移到 `MessageAck`:加設備與訊息範圍檢核,回應格式不變 | `app/Libraries/MessageAck.php`、`app/Controllers/Webapi.php` |
 | 路由(`webapi` 群組內新增三行) | `app/Config/Routes.php` |
 | 測試(SQLite 記憶體庫,66 tests) | `tests/flutterapi/*`、`tests/_support/FlutterApi/*` |
 
@@ -35,6 +36,14 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
 - 拒絕:版本號小於目前發佈版;相同版本號但內容不同;看起來是 Flutter 版卻無法解析(不會落到舊版槽位)。
 - `versionV2` 回傳目前發佈版(檔案須存在且大小相符),否則 `versionCode: 0`。app 端會再驗大小、SHA-256、套件名、版本與簽章。
 - 發版流程見 Flutter 專案 `docs/release-runbook.md`。
+
+## 訊息(M4d)
+
+- `messageAck`:舊版參數與回應不變;新增拒絕 — 設備不存在/未啟用/停用/企業停用(回設備狀態訊息)、訊息不屬於此設備
+  (回 `Message not found`)。只在尚未記錄時寫入時間,不更新 `dev03z4`。
+- syncdelta 只送 `dev03z2` 或 `dev03z4` 在近 `Config\FlutterApi::$syncMessageDays`(30)天內的訊息。
+- **部署順序**:Flutter App schema v3(M4d)會在升級時清空本機訊息並全量重拉,後端須先(或同時)部署本分支 ≥ `4cc800a`。
+- 部署前確認 `SELECT COUNT(*) FROM dev03 WHERE dev0302 IS NULL OR dev0310 IS NULL` 為 0。
 
 ## syncdelta 規則摘要
 

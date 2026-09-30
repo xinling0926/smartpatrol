@@ -22,6 +22,7 @@ final class SyncDeltaTest extends FlutterApiTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config('FlutterApi')->syncMessageDays = 36500;
         $this->fx->world();
 
         // 表單:100 部門10 啟用;101 部門12 啟用(03-01 commit,子表仍是 01-10);102 部門11 已被取代;
@@ -430,5 +431,17 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $ts = self::allTs('2026-03-15 00:00:00');
         $ts['dev01'] = '2026-04-01 00:00:00';
         $this->assertSame(['status' => 'success'], $this->sync($ts, $params, $token));
+    }
+
+    public function testMessagesOlderThanRetentionAreNotSent(): void
+    {
+        config('FlutterApi')->syncMessageDays = 30;
+        $old = date('Y-m-d H:i:s', time() - 40 * 86400);
+        $recent = date('Y-m-d H:i:s', time() - 86400);
+        $this->db->table('dev03')->update(['dev03z2' => $old]);
+        $this->fx->insert('dev03', ['dev0301' => 5, 'dev0302' => 0, 'dev0305' => 'recent', 'dev0310' => 1, 'dev03z2' => $recent]);
+        $this->fx->insert('dev03', ['dev0301' => 6, 'dev0302' => 5, 'dev0305' => 'old but edited', 'dev0310' => 1, 'dev03z2' => $old, 'dev03z4' => $recent]);
+
+        $this->assertSame([5, 6], self::ids($this->sync(), 'dev03'));
     }
 }

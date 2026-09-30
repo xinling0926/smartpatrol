@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\DeviceAuth;
+use App\Libraries\MessageAck;
 use App\Libraries\User;
 
 /**
@@ -2256,44 +2257,12 @@ class Webapi extends BaseController
      */
     public function messageAck(string $action = ''): \CodeIgniter\HTTP\ResponseInterface
     {
-        $json = ['status' => 'fail', 'info' => 'Invalid action'];
-
         $dev0301 = (int) ($this->request->getPost('dev0301') ?? 0);
         $dev0101 = (int) ($this->request->getPost('dev0101') ?? 0);
-        $dev0105 = trim($this->request->getPost('dev0105') ?? '');
 
         log_message('info', "[Webapi] messageAck - action: {$action}, dev0301: {$dev0301}, dev0101: {$dev0101}");
 
-        if (empty($dev0301)) {
-            $json['info'] = 'Missing dev0301';
-            return $this->jsonResponse($json);
-        }
-
-        // 驗證裝置
-        $dev01s = $this->dev01Model->getBy(['dev0101' => $dev0101, 'dev0105' => $dev0105]);
-        if (!$dev01s || count($dev01s) === 0) {
-            $json['info'] = lang('Webapi.dev01_not_exists');
-            return $this->jsonResponse($json);
-        }
-
-        $now = date('Y-m-d H:i:s');
-
-        if ($action === 'receive') {
-            // 更新接收時間
-            $this->db->query("UPDATE dev03 SET dev0308 = ? WHERE dev0301 = ? AND dev0308 IS NULL", [$now, $dev0301]);
-            $json['status'] = 'success';
-            $json['info'] = 'Receive time updated';
-            $json['dev0308'] = $now;
-        } elseif ($action === 'read') {
-            // 更新查看時間
-            $this->db->query("UPDATE dev03 SET dev0309 = ? WHERE dev0301 = ? AND dev0309 IS NULL", [$now, $dev0301]);
-            $json['status'] = 'success';
-            $json['info'] = 'Read time updated';
-            $json['dev0309'] = $now;
-        } else {
-            $json['info'] = 'Invalid action. Use: receive or read';
-        }
-
-        return $this->jsonResponse($json);
+        // 邏輯在 App\Libraries\MessageAck(回應格式與舊版相同;另加設備與訊息範圍檢核)
+        return $this->jsonResponse((new MessageAck())->handle($action, (array) ($this->request->getPost() ?? [])));
     }
 }

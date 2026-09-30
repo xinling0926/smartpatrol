@@ -16,6 +16,7 @@ use Config\Database;
  * - fmd02~fmd09:只給 fmd0108=2 的表單;表單在增量內 → 其子表全量重送
  *   (子表是 checkOut 時複製、commit 只更新 fmd01,子表時間戳可能早於 client 的 max)
  * Flutter 版新增:ent01 = 自己的企業;dev01 = 自己這台;dev03 = 企業內廣播(dev0302=0)+ 指定本機。
+ * dev03 只送近 syncMessageDays(預設 30)天內發送或修改過的訊息。
  * tag01/tag10 在正式庫不存在,不回傳。
  *
  * 增量規則:
@@ -137,8 +138,11 @@ final class SyncDelta
             ));
         }
         $this->put($out, 'ent01', $this->rows($this->db->table('ent01')->where('ent0101', $ent), 'ent01', $ts['ent01']));
+        // 訊息只送近 syncMessageDays 天內發送或修改過的(首次同步不帶下多年歷史)
+        $messageSince = date('Y-m-d H:i:s', time() - max(1, config('FlutterApi')->syncMessageDays) * 86400);
         $this->put($out, 'dev03', $this->rows(
-            $this->db->table('dev03')->where('dev0310', $ent)->whereIn('dev0302', [0, $dev]),
+            $this->db->table('dev03')->where('dev0310', $ent)->whereIn('dev0302', [0, $dev])
+                ->groupStart()->where('dev03z2 >=', $messageSince)->orWhere('dev03z4 >=', $messageSince)->groupEnd(),
             'dev03',
             $ts['dev03']
         ));

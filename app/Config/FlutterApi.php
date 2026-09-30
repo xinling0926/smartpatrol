@@ -17,4 +17,7 @@ class FlutterApi extends BaseConfig
 
     /** Flutter 版 APK 發佈的網站根目錄(檔案放在其下的 data/app_v2/);測試可改為暫存目錄。 */
     public string $releaseRoot = FCPATH;
+
+    /** syncdelta 只送 dev03z2 或 dev03z4 在最近這麼多天內的訊息(避免首次同步帶下多年歷史)。 */
+    public int $syncMessageDays = 30;
 }

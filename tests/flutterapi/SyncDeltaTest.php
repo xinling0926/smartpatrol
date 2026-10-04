@@ -17,6 +17,14 @@ final class SyncDeltaTest extends FlutterApiTestCase
         'fmd01', 'fmd02', 'fmd03', 'fmd04', 'fmd05', 'fmd06', 'fmd07', 'fmd08', 'fmd09', 'fmd10',
     ];
 
+    /** 伺服器下發的表(順序同 SyncDelta::TABLES) */
+    private const SERVER_TABLES = [
+        'sys01', 'ent01', 'ent10', 'dev01', 'dev03',
+        'fmd01', 'fmd02', 'fmd03', 'fmd04', 'fmd05', 'fmd06', 'fmd07', 'fmd08', 'fmd09', 'fmd10',
+    ];
+
+    private const FORM_TABLES = ['fmd01', 'fmd02', 'fmd03', 'fmd04', 'fmd05', 'fmd06', 'fmd07', 'fmd08', 'fmd09'];
+
     private string $token;
 
     protected function setUp(): void
@@ -261,8 +269,9 @@ final class SyncDeltaTest extends FlutterApiTestCase
 
         $json = $this->sync($ts);
 
-        $this->assertSame(['status', 'fmd05'], array_keys($json));
+        $this->assertSame(['status', 'fmd05', 'reset'], array_keys($json));
         $this->assertSame([1005, 1015], self::ids($json, 'fmd05'));
+        $this->assertSame(['fmd05'], $json['reset']);
     }
 
     public function testLateUploadedChildWithOlderDeviceTimeIsStillSent(): void
@@ -312,21 +321,58 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $this->assertSame('2026-02-01 00:00:00', $form100['fmd01z4']);
     }
 
-    public function testDeviceChangeForcesUnboundedFullResync(): void
+    public function testFullSyncAsksClientToResetEveryTable(): void
+    {
+        $this->assertSame(self::SERVER_TABLES, $this->sync()['reset']);
+    }
+
+    public function testResetListsOnlyTablesSentInFull(): void
+    {
+        $ts = self::allTs('2026-12-31 00:00:00');
+        $ts['fmd05'] = '';
+        $ts['sys01'] = 'garbage';
+
+        $this->assertSame(['sys01', 'fmd05'], $this->sync($ts)['reset']);
+    }
+
+    public function testIncrementalSyncHasNoReset(): void
+    {
+        $this->assertArrayNotHasKey('reset', $this->sync(self::allTs('2026-03-15 00:00:00')));
+    }
+
+    public function testDeviceChangeForcesPaginatedFullResyncWithReset(): void
     {
         config('FlutterApi')->syncMaxRows = 1;
         $token = (new ApiToken($this->db))->issue(1, 6);
+        $params = ['dev0101' => '6', 'dev0105' => Fixtures::DEV6];
         // 管理者把設備 6 改成不限部門
         $this->db->table('dev01')->where('dev0101', 6)->update(['dev0103' => 0, 'dev01z4' => '2026-04-01 00:00:00']);
 
-        $json = $this->sync(self::allTs('2026-03-15 00:00:00'), ['dev0101' => '6', 'dev0105' => Fixtures::DEV6], $token);
+        $first = $this->sync(self::allTs('2026-03-15 00:00:00'), $params, $token);
 
-        $this->assertSame([6], self::ids($json, 'dev01'));
-        $this->assertSame([100, 101, 102], self::ids($json, 'fmd01'));
-        $this->assertSame([1002, 1012], self::ids($json, 'fmd02'));
-        $this->assertSame([1, 2, 4, 5], self::ids($json, 'sys01'));
-        $this->assertSame([10, 11, 12, 13], self::ids($json, 'ent10'));
-        $this->assertArrayNotHasKey('more', $json);
+        $this->assertSame(self::SERVER_TABLES, $first['reset']);
+        $this->assertSame([6], self::ids($first, 'dev01'));
+        $this->assertSame([1, 2, 4, 5], self::ids($first, 'sys01'));
+        $this->assertSame([10, 11, 12, 13], self::ids($first, 'ent10'));
+        // client 本地已有表單也照常分頁:client 先清表,續拉水位由這批的邊界決定
+        $this->assertSame([100], self::ids($first, 'fmd01'));
+        $this->assertSame([1002], self::ids($first, 'fmd02'));
+        $this->assertTrue($first['more']);
+
+        // client 套用第一批後的水位:dev01 = 生效時間、表單 = 這批邊界
+        $ts = self::allTs('2026-03-15 00:00:00');
+        $ts['dev01'] = '2026-04-01 00:00:00';
+        $ts['fmd01'] = '2026-02-01 00:00:00';
+        $second = $this->sync(array_merge($ts, self::childTs('2026-02-01 00:00:00')), $params, $token);
+        $this->assertArrayNotHasKey('reset', $second);
+        $this->assertSame([102], self::ids($second, 'fmd01'));
+        $this->assertTrue($second['more']);
+
+        $ts['fmd01'] = '2026-02-02 00:00:00';
+        $third = $this->sync(array_merge($ts, self::childTs('2026-02-01 00:00:00')), $params, $token);
+        $this->assertSame([101], self::ids($third, 'fmd01'));
+        $this->assertSame([1012], self::ids($third, 'fmd02'));
+        $this->assertArrayNotHasKey('more', $third);
     }
 
     public function testDepartmentTreeChangeResendsFormsToRestrictedDevice(): void
@@ -341,6 +387,7 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $this->assertSame([100, 101, 102], self::ids($json, 'fmd01'));
         $this->assertSame([1002, 1012], self::ids($json, 'fmd02'));
         $this->assertArrayNotHasKey('sys01', $json);
+        $this->assertSame(self::FORM_TABLES, $json['reset']);
     }
 
     public function testDepartmentTreeChangeDoesNotResetUnrestrictedDevice(): void

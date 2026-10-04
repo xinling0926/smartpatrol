@@ -28,10 +28,11 @@ use Config\Database;
  *    寫 fmd09z4,離線晚上傳的列可能早於 client 的 max;回看跟著真實時間,重送在期限後自然停止,
  *    client 的 max 被未來時間污染也不影響。複製產生的子表只有 z2,會隨表單送出,不在此重送。
  * 4. 範圍變動:client 已同步過且本機 dev01 列有異動(含 z2/z4 原為 NULL 的設備)→ 全部表改全量;
- *    限定部門的設備,範圍內的部門有異動 → 表單相關表改全量。強制全量時,client 本地已有表單才不截斷
- *    (其 max 可能早已大於這批的邊界);本地沒有表單時照常分頁。
+ *    限定部門的設備,範圍內的部門有異動 → 表單相關表改全量。
  *    已知限制:部門跨企業搬移時,不限部門的設備不會重置(罕見,文件記載)。
  * 5. 表單相關列超過上限時在生效 z4 的邊界截斷並回 more=true(同一 z4 不拆開)。
+ * 6. 以全量送出的表(client 時間戳為空/不合法,或被規則 4 改為全量)列在 reset:client 須先清空這些表
+ *    再套用本批(收得到刪除與移出範圍的列),之後的批次以本機 max 照常增量續拉——因此全量也照常分頁。
  */
 final class SyncDelta
 {
@@ -106,15 +107,10 @@ final class SyncDelta
         // 以「client 已同步過 + 本次回傳了有生效時間戳的本機列」判斷:原生 insert 建立的設備 z2/z4 皆 NULL,
         // client 送來的 dev01z4 會是空字串,不能只看 dev01 的時間戳。
         $synced = array_filter($ts, static fn (string $value): bool => $value !== '') !== [];
-        // 強制全量時,只有 client 本地已有表單才需要不截斷(其 max 可能早已大於這批的邊界);
-        // 本地沒有表單時照常分頁,client 的 max 由各批邊界決定
-        $clientHasForms = $ts['fmd01'] !== '';
         $dev01 = $this->rows($this->db->table('dev01')->select(self::DEV01_COLUMNS)->where('dev0101', $dev), 'dev01', $ts['dev01']);
         $this->put($out, 'dev01', $dev01);
-        $resetForms = false;
         if ($synced && $dev01 !== [] && $dev01[0]['dev01z4'] !== null) {
             $ts = array_fill_keys(self::TABLES, '');
-            $resetForms = true;
         }
 
         // 規則 4:限定部門的設備,範圍內的部門有異動(新增/搬入/改名)→ 表單相關表改全量
@@ -126,7 +122,6 @@ final class SyncDelta
             foreach (self::FORM_TABLES as $table) {
                 $ts[$table] = '';
             }
-            $resetForms = true;
         }
 
         $entDepts = $this->enterpriseDepartments($ent);
@@ -149,7 +144,7 @@ final class SyncDelta
 
         $formDepts = $scope === null ? $entDepts : array_values(array_intersect($entDepts, $scope));
         if ($formDepts !== []) {
-            $forms = $this->forms($formDepts, $ts, $resetForms && $clientHasForms);
+            $forms = $this->forms($formDepts, $ts);
             foreach ($forms['rows'] as $table => $rows) {
                 $this->put($out, $table, $rows);
             }
@@ -160,19 +155,24 @@ final class SyncDelta
 
         $this->put($out, 'fmd10', $this->rows($this->db->table('fmd10')->where('fmd1012', $ent), 'fmd10', $ts['fmd10']));
 
+        // 規則 6
+        $reset = array_keys(array_filter($ts, static fn (string $value): bool => $value === ''));
+        if ($reset !== []) {
+            $out['reset'] = $reset;
+        }
+
         return $out;
     }
 
     /**
      * 表單與子表。
      *
-     * @param list<int>             $depts     可見部門
-     * @param array<string, string> $ts        各表時間戳(已正規化)
-     * @param bool                  $unbounded 強制全量時不截斷
+     * @param list<int>             $depts 可見部門
+     * @param array<string, string> $ts    各表時間戳(已正規化)
      *
      * @return array{rows: array<string, list<array<string, mixed>>>, more: bool}
      */
-    private function forms(array $depts, array $ts, bool $unbounded): array
+    private function forms(array $depts, array $ts): array
     {
         $builder = $this->db->table('fmd01')->whereIn('fmd0108', [2, 3, 4])->whereIn('fmd0102', $depts);
         $forms = $this->rows($builder, 'fmd01', $ts['fmd01']);
@@ -188,7 +188,7 @@ final class SyncDelta
         $more = false;
         foreach ($forms as $form) {
             $z4 = (string) $form['fmd01z4'];
-            if (! $unbounded && $count >= $this->maxRows && $z4 !== $boundary) {
+            if ($count >= $this->maxRows && $z4 !== $boundary) {
                 $more = true;
                 break;
             }

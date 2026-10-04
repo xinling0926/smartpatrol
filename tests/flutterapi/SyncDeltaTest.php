@@ -251,6 +251,19 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $this->assertArrayNotHasKey('more', $third);
     }
 
+    public function testFormsWithoutTimestampsAreNeverTheWholePage(): void
+    {
+        // 原生 insert 的表單:z2/z4 皆 NULL,排序在最前
+        $this->db->table('fmd01')->where('fmd0101', 100)->update(['fmd01z2' => null, 'fmd01z4' => null]);
+        config('FlutterApi')->syncMaxRows = 1;
+
+        $json = $this->sync();
+
+        // NULL 群之後至少再帶一個有時間戳的表單,client 的 max(fmd01z4) 才會前進
+        $this->assertSame([100, 102], self::ids($json, 'fmd01'));
+        $this->assertTrue($json['more']);
+    }
+
     public function testFormsSharingBoundaryZ4AreNeverSplit(): void
     {
         $this->fx->form(105, 10, 2, '2026-02-01 00:00:00');
@@ -410,7 +423,7 @@ final class SyncDeltaTest extends FlutterApiTestCase
         $this->assertSame(['status', 'ent10'], array_keys($json));
     }
 
-    public function testForcedResetIsStillPaginatedWhenClientHasNoForms(): void
+    public function testForcedResetWithoutLocalFormsIsPaginated(): void
     {
         config('FlutterApi')->syncMaxRows = 1;
         $token = (new ApiToken($this->db))->issue(1, 6);
@@ -419,6 +432,7 @@ final class SyncDeltaTest extends FlutterApiTestCase
 
         $json = $this->sync($ts, ['dev0101' => '6', 'dev0105' => Fixtures::DEV6], $token);
 
+        $this->assertSame(self::SERVER_TABLES, $json['reset']);
         $this->assertSame([100], self::ids($json, 'fmd01'));
         $this->assertTrue($json['more']);
     }

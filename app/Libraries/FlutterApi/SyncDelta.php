@@ -182,13 +182,14 @@ final class SyncDelta
 
         // 規則 5:依生效 z4 由舊到新累積;超過上限就在「z4 邊界」截斷:同一個 z4 的表單不可拆開,
         // 否則 client 以 max(fmd01z4) 續拉(嚴格大於)會漏掉同秒的其餘表單。
+        // 生效 z4 為 NULL 的表單(排在最前)不可在群內截斷:client 的 max 會一直是 NULL,續拉永遠拿回同一批。
         $included = [];
         $count = 0;
         $boundary = null;
         $more = false;
         foreach ($forms as $form) {
             $z4 = (string) $form['fmd01z4'];
-            if ($count >= $this->maxRows && $z4 !== $boundary) {
+            if ($count >= $this->maxRows && $z4 !== $boundary && $boundary !== '') {
                 $more = true;
                 break;
             }

@@ -18,7 +18,7 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
 | 後台「Android 管理」上傳依 APK 套件名分流(Flutter 版 → `data/app_v2/` + sys10 `app2_*`) | `app/Controllers/SystemSetting.php` |
 | `messageAck/receive|read`(舊端點)邏輯移到 `MessageAck`:加設備與訊息範圍檢核,回應格式不變 | `app/Libraries/MessageAck.php`、`app/Controllers/Webapi.php` |
 | 路由(`webapi` 群組內新增三行) | `app/Config/Routes.php` |
-| 測試(SQLite 記憶體庫,66 tests) | `tests/flutterapi/*`、`tests/_support/FlutterApi/*` |
+| 測試(SQLite 記憶體庫,`tests/flutterapi` 98 tests) | `tests/flutterapi/*`、`tests/_support/FlutterApi/*` |
 
 ## 對舊 Java 版的影響
 
@@ -56,7 +56,8 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
   (`regtags` 以裝置時間寫 `fmd09z4`)。
 - 本機 dev01 有異動 → 全部改全量;限定部門設備遇到範圍內部門異動 → 表單改全量。
 - 以全量送出的表(時間戳為空/不合法或被強制全量)列在 `"reset": [...]`,client 先清空這些表再套用;全量也照常分頁(`more`)。
-- 表單相關列超過 `syncMaxRows` 時在 z4 邊界截斷並回 `"more": true`。
+- 表單相關列超過 `syncMaxRows` 時在 z4 邊界截斷並回 `"more": true`;生效 z4 為 NULL 的表單(排在最前)不在群內截斷
+  (否則 client 水位永遠是 NULL、續拉拿回同一批)。
 - 任何身分問題一律回 `{"status":"error","info":"token 失效"}`(HTTP 200)。
 
 ## 部署檢查清單
@@ -71,6 +72,9 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
    `webapi/syncdelta`,應回 `status=success`;若回 `token 失效`,檢查 `.htaccess` 的
    `E=HTTP_AUTHORIZATION` 規則與 php-fpm 設定(程式已同時讀 `REDIRECT_HTTP_AUTHORIZATION`)。
 5. production 的 log threshold(4)會記錄 `[loginV2]` 與 `[FlutterApi]` 的 error;密碼與 token 不會寫入 log。
+6. **syncdelta reset 協定(R1)與 Flutter App 須一起上線**:本分支 ≥ `7dac595` 的強制全量會分頁並靠 client 清表;
+   不認得 `reset` 的舊 Flutter build 遇到強制全量會漏資料,反之 R1 App 接舊後端時會清掉全量旗標卻不清表。
+   試用裝置須先更新到 R1 以後的 App;在此之前不要在後台編輯試用裝置(dev01)。
 
 ## 已知限制與後續
 
@@ -80,5 +84,8 @@ Flutter 版 app(`tw.com.xinling.patrol`)專用的後端端點與相關修正。*
   `changepass` 驗舊密碼沒有節流;改密碼不會撤銷該使用者的 API token。
 - **log01/log02 欄位型別與 `User` 程式不一致**(例:`log0102` 為 datetime 卻寫入帳號):
   登入失敗次數/鎖定可能在正式庫失效;`loginV2` 會記 error 並繼續。
-- syncdelta 沒有刪除通知(tombstone):被移到別企業或刪除的使用者會留在舊設備(同舊版)。
+- 增量同步沒有刪除通知(tombstone):被刪除或移出範圍的列只在全量(`reset`)時才會從裝置消失——本機設備異動、
+  限定部門範圍變動、App 換伺服器或重新註冊;一般增量時被移到別企業或刪除的使用者會留在舊設備(同舊版)。
+- `reset` 的 dev03 只重送近 30 天:強制全量會清掉裝置上更舊的訊息(含未讀)。
+- 沉澱 2 秒:強制全量時 2 秒內剛修改的列不在本批、但本機已清表,會暫時消失到下次同步(極罕見)。
 - 部門跨企業搬移時,不限部門的設備不會重置表單。

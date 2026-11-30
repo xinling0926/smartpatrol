@@ -41,9 +41,15 @@ class Webapi extends BaseController
      * 回傳 JSON 響應（完全繞過 CI4 的響應處理，避免 chunked transfer encoding）
      * 針對 Apache + PHP-FPM 環境優化
      */
-    private function jsonResponse(array $data): never
+    private function jsonResponse(array $data): \CodeIgniter\HTTP\ResponseInterface
     {
         $output = json_encode($data);
+
+        // PHPUnit(testing 環境)不能送原始 header 再 exit,改回 CI4 回應物件,讓 feature test 驗證內容;其他環境行為不變
+        if (ENVIRONMENT === 'testing') {
+            return $this->response->setStatusCode(200)->setContentType('application/json', 'utf-8')->setBody($output);
+        }
+
         $length = strlen($output);
 
         // 清除所有輸出緩衝區
@@ -218,7 +224,8 @@ class Webapi extends BaseController
                 $json['fmd10'] = $this->db->query("select * from fmd10 where fmd1012=? and fmd1010=1", [$dev01->dev0102])->getResult();
 
                 $json['ent01'] = $ent01;
-                $json['ent0105'] = base_url($ent01->ent0105);
+                // 沒設 logo(NULL 或空字串)回空字串:CI4 的 base_url(NULL) 會丟 TypeError(CI3 會回站台根網址)
+                $json['ent0105'] = ($ent01->ent0105 ?? '') === '' ? '' : base_url($ent01->ent0105);
             }
         }
 

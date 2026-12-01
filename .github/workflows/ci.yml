@@ -56,6 +56,11 @@ jobs:
         run: |
           sed -i 's/# CI_ENVIRONMENT = production/CI_ENVIRONMENT = testing/' .env
 
+      # writable/cache 沒有進版控,fresh checkout 沒有這個目錄,
+      # 測試啟動時 FileHandler 會丟 CacheException,所有測試都會錯
+      - name: Create writable cache directory
+        run: mkdir -p writable/cache
+
       - name: Run PHPUnit tests
         run: vendor/bin/phpunit --testdox
 
